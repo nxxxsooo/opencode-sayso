@@ -43,7 +43,7 @@ const MAX_QUEUED_MS: usize = 300_000;
 const RING_TARGET_MS: usize = 100;
 /// With the ring this low and nothing new for `FLUSH_IDLE`, the utterance is over: its end is
 /// flushed out of the converter while it can still follow on without a gap.
-const RING_LOW_MS: usize = 30;
+const RING_LOW_MS: usize = 60;
 const FLUSH_IDLE: Duration = Duration::from_millis(40);
 const CLEAR_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 const LEVEL_INTERVAL: Duration = Duration::from_millis(50);
@@ -615,6 +615,37 @@ mod tests {
             now += TICK;
         }
         assert_eq!(heard, play(&[&speech], rate, 2));
+    }
+
+    #[test]
+    fn the_end_follows_on_when_the_engine_is_served_late() {
+        let rate = 48_000;
+        for extra in (0..60).step_by(5) {
+            let mut playback = Playback::new(rate).unwrap();
+            let (mut sink, mut ring) = ringbuf::HeapRb::<f32>::new(rate as usize).split();
+            let mut now = Instant::now();
+            playback.push(
+                &tone(WIRE_RATE as usize / 1000 * (500 + extra), WIRE_RATE),
+                now,
+            );
+            let mut out = vec![0.0; 480];
+            let mut ended = false;
+            // A busy computer: the speaker takes 50 ms between one look and the next.
+            for _ in 0..20 {
+                playback.fill(&mut sink, now).unwrap();
+                for _ in 0..5 {
+                    let read = ring.pop_slice(&mut out);
+                    assert!(
+                        !ended || read == 0,
+                        "a gap before the end of {} ms",
+                        500 + extra
+                    );
+                    ended |= read < out.len();
+                    now += TICK;
+                }
+            }
+            assert!(ended && !playback.unflushed);
+        }
     }
 
     #[test]
