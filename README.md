@@ -1,12 +1,16 @@
+<p>
+  <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/banner.png" alt="The Say So character listening, working and reading, between two quotation marks" width="100%">
+</p>
+
 # Say So
 
 English · [简体中文](https://github.com/nxxxsooo/opencode-sayso/blob/main/README.zh-CN.md)
 
 Call your OpenCode session: say what you want done, it does the work, and the result is read back to you.
 
-[![npm](https://img.shields.io/npm/v/opencode-sayso?color=3b5bfd)](https://www.npmjs.com/package/opencode-sayso)
+[![npm](https://img.shields.io/npm/v/opencode-sayso?color=ff6a3d)](https://www.npmjs.com/package/opencode-sayso)
 [![CI](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml/badge.svg)](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml)
-[![MIT](https://img.shields.io/badge/license-MIT-3b5bfd)](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE)
+[![MIT](https://img.shields.io/badge/license-MIT-ff6a3d)](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE)
 
 [Install](#install) · [First call](#first-call) · [Local or Grok](#engines) · [Everyday use](#use) · [Settings](#settings) · [Voices](#voices) · [Privacy](#privacy) · [Troubleshooting](#troubleshooting)
 

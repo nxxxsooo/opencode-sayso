@@ -1,12 +1,16 @@
+<p>
+  <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/banner.png" alt="Say So 的小人在听、在干活、在念，两边是一对引号" width="100%">
+</p>
+
 # Say So
 
 [English](https://github.com/nxxxsooo/opencode-sayso/blob/main/README.md) · 简体中文
 
 给 OpenCode 打电话：你说要做什么，它去做，再把结果念给你听。
 
-[![npm](https://img.shields.io/npm/v/opencode-sayso?color=3b5bfd)](https://www.npmjs.com/package/opencode-sayso)
+[![npm](https://img.shields.io/npm/v/opencode-sayso?color=ff6a3d)](https://www.npmjs.com/package/opencode-sayso)
 [![CI](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml/badge.svg)](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml)
-[![MIT](https://img.shields.io/badge/license-MIT-3b5bfd)](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE)
+[![MIT](https://img.shields.io/badge/license-MIT-ff6a3d)](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE)
 
 [安装](#install) · [第一通电话](#first-call) · [本地还是 Grok](#engines) · [平时怎么用](#use) · [设置](#settings) · [换声音](#voices) · [隐私](#privacy) · [遇到问题](#troubleshooting)
 
