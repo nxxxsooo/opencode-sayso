@@ -88,8 +88,10 @@ async function read(ears: Ears, seconds: number) {
   await new Promise((resolve) => socket.addEventListener("open", resolve))
   for (let second = 0; second < seconds; second++) socket.send(audio(1, 1))
   socket.send("sent")
-  // Until the relay has had them all.
-  await Bun.sleep(100)
+  // The relay answers this in its turn: it has had them all then.
+  const pong = new Promise((resolve) => socket.addEventListener("pong" as never, resolve))
+  ;(socket as unknown as { ping(): void }).ping()
+  await pong
   return socket
 }
 
@@ -246,6 +248,16 @@ function modelServer(options: { ranges?: boolean } = {}) {
 
 const soon = () => Bun.sleep(20)
 
+/** Waits for what must come, however slow the computer is. */
+async function until(met: () => boolean) {
+  // oxlint-disable-next-line no-await-in-loop -- looks again until it is so
+  for (let tries = 0; !met() && tries < 1_000; tries++) await Bun.sleep(5)
+  expect(met()).toBe(true)
+}
+
+/** No proxy, without asking the system. */
+const proxy = { env: {}, read: async () => "" }
+
 async function empty() {
   const directory = await mkdtemp(path.join(tmpdir(), "ears-"))
   cleanups.push(() => rm(directory, { recursive: true, force: true }))
@@ -258,7 +270,7 @@ async function fetching(server: ReturnType<typeof modelServer>, stall = 5_000) {
   const ears = new Ears({
     directory,
     load: async () => speaker,
-    fetch: { model: MODEL, fetcher: server.fetcher, stall },
+    fetch: { model: MODEL, fetcher: server.fetcher, stall, proxy },
   })
   cleanups.push(async () => ears.close())
   const enrolledBefore = () =>
@@ -271,19 +283,21 @@ describe("the download of the speaker model", () => {
     test(`ends after silence, and goes on ${ranges ? "from where it was" : "from the start, without ranges"}`, async () => {
       const server = modelServer({ ranges })
       const { directory, file } = await empty()
-      const options = { model: MODEL, fetcher: server.fetcher, stall: 60 }
+      const options = { model: MODEL, fetcher: server.fetcher, stall: 500, proxy }
       const first = speakerModel(directory, options)
       first.catch(() => undefined)
+      await until(() => server.asked.length === 1)
       await soon()
       server.send(400)
       await expect(first).rejects.toThrow("No data")
       expect(await Bun.file(file).exists()).toBe(false)
       const percent: number[] = []
       const second = speakerModel(directory, { ...options, progress: (value) => percent.push(value) })
-      await soon()
+      await until(() => server.asked.length === 2)
       expect(server.asked.at(-1)!.range).toBe("bytes=400-")
-      server.send(ranges ? 300 : 500)
       await soon()
+      server.send(ranges ? 300 : 500)
+      await until(() => percent.includes(ranges ? 70 : 50))
       server.send(ranges ? 300 : 500)
       server.end()
       expect(await second).toBe(file)
@@ -296,13 +310,13 @@ describe("the download of the speaker model", () => {
     const server = modelServer()
     const { ears } = await fetching(server)
     expect(await ears.start()).toEqual({ download: 0 })
+    await until(() => server.asked.length === 1)
     await soon()
     server.send(420)
-    await soon()
-    expect(ears.downloading()).toEqual({ download: 42 })
+    await until(() => ears.downloading().download === 42)
     server.send(580)
     server.end()
-    await soon()
+    await until(() => ears.downloading().download === undefined)
     expect(ears.downloading()).toEqual({})
     expect(await ears.start()).toHaveProperty("url")
     expect(server.asked).toHaveLength(1)
@@ -312,20 +326,19 @@ describe("the download of the speaker model", () => {
     const server = modelServer()
     const { ears } = await fetching(server)
     await ears.start()
-    await soon()
+    await until(() => server.asked.length === 1)
     ears.cancel()
     expect(server.asked[0].signal.aborted).toBe(true)
     expect(ears.downloading()).toEqual({})
     await ears.start()
-    await soon()
-    expect(server.asked).toHaveLength(2)
+    await until(() => server.asked.length === 2)
   })
 
   test("goes on through Cancel while a call needs it too", async () => {
     const server = modelServer()
     const { ears, enrolledBefore } = await fetching(server)
     await ears.start()
-    await soon()
+    await until(() => server.asked.length === 1)
     await enrolledBefore()
     void ears.ready().catch(() => undefined)
     ears.cancel()
@@ -340,10 +353,11 @@ describe("the download of the speaker model", () => {
     const failures: string[] = []
     expect(await ears.judge(audio(3, 2), (reason) => failures.push(reason))).toMatchObject({ other: false })
     expect(failures).toHaveLength(1)
+    await until(() => server.asked.length === 1)
     await soon()
-    expect(server.asked).toHaveLength(1)
     server.send(1_000)
     server.end()
+    await until(() => ears.downloading().download === undefined)
     await soon()
     expect((await ears.judge(audio(3, 2)))?.other).toBe(true)
   })
@@ -352,7 +366,7 @@ describe("the download of the speaker model", () => {
     const server = modelServer()
     const { ears } = await fetching(server, 40)
     await ears.start()
-    await Bun.sleep(100)
+    await until(() => ears.downloading().failure !== undefined)
     expect(ears.downloading()).toEqual({ failure: "stalled" })
   })
 })

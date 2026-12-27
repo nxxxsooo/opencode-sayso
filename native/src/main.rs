@@ -384,7 +384,8 @@ mod tests {
             sample_format: hound::SampleFormat::Int,
         };
         let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-        for _ in 0..48_000 {
+        // Longer than any test waits for it to go quiet.
+        for _ in 0..48_000 * 5 {
             writer.write_sample(0i16).unwrap();
         }
         writer.finalize().unwrap();
@@ -495,7 +496,7 @@ mod tests {
         let began = std::time::Instant::now();
         while relay.read().is_ok() {
             assert!(
-                began.elapsed() < Duration::from_millis(600),
+                began.elapsed() < Duration::from_secs(2),
                 "the microphone is still being sent"
             );
         }

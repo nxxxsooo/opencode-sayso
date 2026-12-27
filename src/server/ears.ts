@@ -88,7 +88,7 @@ export function voiceprint(stored: unknown): Voiceprint | undefined {
 }
 
 /** Where the model comes from, and how long its download may stay silent. */
-export type ModelSource = Partial<Pick<Download, "fetcher" | "stall">> & { model?: typeof SPEAKER_MODEL }
+export type ModelSource = Partial<Pick<Download, "fetcher" | "stall" | "proxy">> & { model?: typeof SPEAKER_MODEL }
 
 const fetched = async (file: string, hash: string) => {
   const there = Bun.file(file)

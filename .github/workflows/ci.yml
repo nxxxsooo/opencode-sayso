@@ -44,7 +44,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config cmake
       - run: cargo fmt --manifest-path native/Cargo.toml --check
       - run: cargo clippy --manifest-path native/Cargo.toml --all-targets --locked -- -D warnings
-      - run: cargo test --manifest-path native/Cargo.toml --locked
+      # One at a time: they play and record in real time, and would slow each other down.
+      - run: cargo test --manifest-path native/Cargo.toml --locked -- --test-threads=1
 
   helper:
     name: Helper build

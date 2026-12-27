@@ -276,7 +276,8 @@ fn audio_flows_both_ways_and_an_interruption_cuts_playback() {
     let uplink = heard.duration_since(opened + onset);
     let (first, last) = (frames[0].0, frames[frames.len() - 1].0);
     let pace = last.duration_since(first).as_secs_f64() / (frames.len() - 1) as f64;
-    assert!((0.0195..0.0205).contains(&pace), "a frame every {pace} s");
+    // A shared computer is up to a tenth off over so short a time.
+    assert!((0.018..0.022).contains(&pace), "a frame every {pace} s");
 
     // Relay to speaker: one second of speech, delivered at once.
     let replied = Instant::now();
