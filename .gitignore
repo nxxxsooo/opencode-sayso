@@ -1,0 +1,11 @@
+node_modules/
+native/target/
+dist/
+npm/
+*.wav
+*.aiff
+.DS_Store
+e2e-output/
+local/.venv/
+__pycache__/
+local/.venv.incomplete

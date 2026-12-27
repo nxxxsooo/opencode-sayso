@@ -1,0 +1,94 @@
+{
+  "name": "opencode-sayso",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Talk to OpenCode out loud: real-time voice calls with Grok or a local voice in the terminal and the desktop app",
+  "keywords": [
+    "grok",
+    "opencode",
+    "opencode-plugin",
+    "realtime",
+    "speech",
+    "voice",
+    "voice-assistant"
+  ],
+  "homepage": "https://github.com/nxxxsooo/opencode-sayso#readme",
+  "bugs": "https://github.com/nxxxsooo/opencode-sayso/issues",
+  "license": "MIT",
+  "author": "mingjian",
+  "contributors": [
+    "M. Adel Alhashemi (https://github.com/malhashemi)"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nxxxsooo/opencode-sayso.git"
+  },
+  "files": [
+    "index.ts",
+    "tui.ts",
+    "src",
+    "gui",
+    "local/tts_server.py",
+    "local/pyproject.toml",
+    "local/uv.lock",
+    "local/.python-version",
+    "local/README.md",
+    "local/silero_vad.onnx",
+    "native/Cargo.toml",
+    "native/Cargo.lock",
+    "native/src",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "CHANGELOG.md"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./tui": "./tui.ts",
+    "./rpc": "./src/shared/rpc.ts",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "scripts": {
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun test",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint --deny-warnings",
+    "lint:fix": "oxlint --fix",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p gui",
+    "test": "bun test",
+    "check:package": "bun scripts/check-package.ts",
+    "build:native": "cargo build --release --manifest-path native/Cargo.toml",
+    "e2e": "bun scripts/e2e-direct.ts",
+    "e2e:conversation": "bun scripts/e2e-call.ts"
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.24.3",
+    "zod": "4.1.8"
+  },
+  "devDependencies": {
+    "@opencode/client": "2.6.7",
+    "@opencode/plugin": "2.6.7",
+    "@opencode/theme": "2.6.7",
+    "@opentui/core": "0.9.19",
+    "@types/bun": "latest",
+    "oxfmt": "0.70.0",
+    "oxlint": "1.85.0",
+    "typescript": "^5.9.0"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.6.0",
+    "@opentui/core": ">=0.8.0"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    },
+    "@opentui/core": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "opencode": ">=2.6.0"
+  }
+}

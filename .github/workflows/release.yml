@@ -1,0 +1,98 @@
+# Started by hand with an existing tag. It builds the audio helper for every platform and lays
+# the npm packages out; only with `publish` ticked does it put them on npm, helpers first. What
+# is on npm in that version already is left alone, so a run that failed part-way can be repeated.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release, e.g. v0.1.0
+        required: true
+      publish:
+        description: Publish to npm (otherwise the packages are only built and kept as an artifact)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  helper:
+    uses: ./.github/workflows/build-helper.yml
+    with:
+      ref: ${{ inputs.tag }}
+
+  package:
+    needs: helper
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - name: The tag is the version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: helper-*
+          path: dist
+          merge-multiple: true
+      - name: Lay the packages out
+        run: |
+          for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64; do
+            ext=""
+            if [[ "$target" == win32-* ]]; then ext=".exe"; fi
+            bun scripts/package.ts helper "$target" "dist/opencode-sayso-host-$target$ext"
+          done
+          bun scripts/package.ts plugin
+          # An archive keeps the helpers executable; an artifact alone would not.
+          tar -czf packages.tgz npm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packages.tgz
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: package
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      # npm trusted publishing (OIDC, no tokens) and provenance.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@latest
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+      - name: Publish, the plugin last
+        run: |
+          tar -xzf packages.tgz
+          publish() {
+            name=$(node -p "require('./$1/package.json').name")
+            version=$(node -p "require('./$1/package.json').version")
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published"
+            else
+              # "./" matters: without it npm reads "npm/<name>" as a GitHub repository.
+              npm publish "./$1" --provenance --access public
+            fi
+          }
+          plugin=$(grep -l '"optionalDependencies"' npm/*/package.json | xargs dirname)
+          for directory in npm/*; do
+            if [ "$directory" != "$plugin" ]; then publish "$directory"; fi
+          done
+          publish "$plugin"

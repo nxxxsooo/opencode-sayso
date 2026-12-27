@@ -1,0 +1,60 @@
+# Builds the audio helper for every platform it is prebuilt for (scripts/targets.ts) and keeps
+# each binary as an artifact named helper-<platform>-<arch>. Called by CI and by releases.
+name: Build helper
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to build (empty for the triggering commit)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-arm64, os: macos-15, rust: aarch64-apple-darwin, smoke: true }
+          - { target: darwin-x64, os: macos-15, rust: x86_64-apple-darwin, smoke: false }
+          - { target: linux-x64, os: ubuntu-22.04, rust: x86_64-unknown-linux-gnu, smoke: true }
+          - { target: linux-arm64, os: ubuntu-22.04-arm, rust: aarch64-unknown-linux-gnu, smoke: true }
+          - { target: win32-x64, os: windows-2022, rust: x86_64-pc-windows-msvc, smoke: true }
+    env:
+      EXT: ${{ startsWith(matrix.target, 'win32') && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: ${{ matrix.target }}
+      - name: Install ALSA headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config cmake
+      - name: Build
+        run: cargo build --release --locked --manifest-path native/Cargo.toml --target ${{ matrix.rust }}
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "native/target/${{ matrix.rust }}/release/opencode-sayso-host$EXT" "dist/opencode-sayso-host-${{ matrix.target }}$EXT"
+      - name: Smoke test
+        if: matrix.smoke
+        shell: bash
+        run: '"dist/opencode-sayso-host-${{ matrix.target }}$EXT" --version'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: helper-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error

@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "semi": false,
+  "sortImports": true,
+  "sortPackageJson": true,
+  "ignorePatterns": ["native/target", "bun.lock", "CHANGELOG.md", "src/server/prompts/voice"]
+}

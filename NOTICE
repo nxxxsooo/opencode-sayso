@@ -1,0 +1,33 @@
+opencode-sayso
+Copyright (c) 2026 mingjian
+Licensed under the MIT License (see LICENSE).
+
+This project contains code from opencode-gpt-live 0.3.0
+(https://github.com/malhashemi/opencode-gpt-live):
+
+  opencode-gpt-live
+  Copyright (c) 2026 M. Adel Alhashemi
+  Licensed under the MIT License.
+
+The opencode-sayso-host audio helper builds with third-party software, each under its own
+license. The main components:
+
+  cpal          Apache-2.0          https://github.com/RustAudio/cpal
+  sonora        BSD-3-Clause        https://crates.io/crates/sonora
+                (a Rust port of the audio processing in Google's real-time
+                communication library)
+  rubato        MIT OR Apache-2.0   https://github.com/HEnquist/rubato
+  tungstenite   MIT OR Apache-2.0   https://github.com/snapview/tungstenite-rs
+  hound         Apache-2.0          https://github.com/ruuda/hound
+  ringbuf       MIT OR Apache-2.0   https://github.com/agerasev/ringbuf
+
+The complete list of Rust dependencies and versions is in native/Cargo.lock; run
+`cargo tree --manifest-path native/Cargo.toml` to see how they fit together.
+
+The local voice tells speech from other sound with the Silero voice activity detector:
+
+  local/silero_vad.onnx   MIT   https://github.com/snakers4/silero-vad (v5.1.2)
+  onnxruntime-node        MIT   https://github.com/microsoft/onnxruntime
+
+Grok is a trademark of xAI. This project is not affiliated with or endorsed by xAI or the
+OpenCode project.
