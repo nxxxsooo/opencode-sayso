@@ -7,12 +7,12 @@ import ui from "@opencode/ui"
 import { replying } from "../call/core"
 import type { CallState, Setup, Stage } from "../call/core"
 import type { Settings, SettingsKey } from "../settings"
+import { BUDDY_BOX, BUDDY_H, BUDDY_W, FPS, buddy, poseOf } from "./buddy"
+import type { Look } from "./buddy"
 import {
-  BARS,
   INTRO_MS,
   LEFT_MS,
   SENT_MS,
-  barHeights,
   buttonView,
   lastMarked,
   moreMenu,
@@ -74,11 +74,11 @@ export interface ViewActions {
 }
 
 /** Twelve frames a second is enough for a level meter. */
-const FRAME_SECONDS = 1 / 12
+const FRAME_SECONDS = 1 / FPS
 /** Frames drawn with nothing rendering the strip before the meter stops. */
 const UNSEEN_FRAMES = 6
 
-const METER_W = 26
+/** The height of the strip's line where it has no buttons, which the character must not raise. */
 const METER_H = 20
 
 const INK: Record<Tone, SemanticToken> = {
@@ -156,9 +156,11 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
   /** The strip's last render asked for reduced motion. */
   let still = false
   let unseen = 0
-  let tick = 0
+  let frame = 0
   let level = 0
-  let heights = barHeights(0, 0)
+  /** How the character was last drawn; none while the strip shows an icon in its place. */
+  let look: Look | undefined
+  let drawn = ""
   /** The failed call whose strip was closed. */
   let dismissed: number | undefined
   let shownStage: Stage = "idle"
@@ -185,6 +187,18 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
 
   const running = () => !disposed && metering() && unseen < UNSEEN_FRAMES
 
+  const picture = (shown: Look) => (still ? buddy(shown, 0, 0) : buddy(shown, level, frame))
+
+  /** Draws the strip again if the character would look different now. */
+  function move() {
+    if (!look) return
+    const next = JSON.stringify(picture(look))
+    if (next === drawn) return
+    drawn = next
+    unseen++
+    meterChanged.Fire()
+  }
+
   /** Runs only while a live call's strip is on screen; under reduced motion it draws no levels. */
   function animate() {
     if (animating || disposed) return
@@ -195,12 +209,8 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         const state = source.state()
         const heard = source.stage() === "speaking" ? state.speakerLevel : state.inputLevel || state.micLevel
         level = smooth(level, heard)
-        const next = barHeights(level, level ? ++tick : 0)
-        if (!still && next.join() !== heights.join()) {
-          heights = next
-          unseen++
-          meterChanged.Fire()
-        }
+        frame++
+        move()
         // The stage can turn on the levels alone, which no listener is told about.
         const stage = source.stage()
         if (stage !== shownStage) {
@@ -212,13 +222,11 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         await task.wait(FRAME_SECONDS)
       }
       level = 0
-      const flat = barHeights(0, 0)
-      const moved = flat.join() !== heights.join()
-      heights = flat
+      frame = 0
       animating = false
       // The loop may have ended on the very change that is still to be shown: speech that ended while muted.
       if (disposed) return
-      if (moved) meterChanged.Fire()
+      move()
       if (source.stage() !== shownStage) {
         shownStage = source.stage()
         changed.Fire()
@@ -320,25 +328,27 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     return t("ui.voiceLevelNamed", { voice: readerName(state, source.setup()?.voice) })
   }
 
-  function indicator(shown: StripView) {
-    const box = (child: UiNode) => ui.box({ w: METER_W, h: METER_H, center: true }, [child])
-    if (shown.indicator === "busy") return box(ui.loader({}))
-    if (shown.indicator === "error") return box(ui.icon("warning", { size: 16, color: "status-danger" }))
-    const moving = !still && (shown.indicator === "mic" || shown.indicator === "voice")
-    const bars = moving ? heights : barHeights(0, 0)
-    return ui.canvas({
-      w: METER_W,
-      h: METER_H,
-      viewBox: [METER_W, METER_H],
-      role: "img",
-      label: levelLabel(shown),
-      shapes: bars.slice(0, BARS).map((height, index) => ({
-        kind: "rect" as const,
-        rect: [2 + index * 5, (METER_H - height) / 2, 3, height],
-        radius: 1.5,
-        fill: INK[shown.tone],
-      })),
-    })
+  function indicator(shown: StripView, dark: boolean) {
+    // As wide in every state, so that the title does not move.
+    const box = (child: UiNode) => ui.box({ w: BUDDY_W, h: METER_H }, [child])
+    const icon = (child: UiNode) => box(ui.box({ pin: { left: 0, top: 0 }, w: 28, h: METER_H, center: true }, [child]))
+    look = undefined
+    if (shown.indicator === "busy") return icon(ui.loader({}))
+    if (shown.indicator === "error") return icon(ui.icon("warning", { size: 16, color: "status-danger" }))
+    look = { pose: poseOf(shown), muted: shown.muted, dark }
+    const shapes = picture(look)
+    drawn = JSON.stringify(shapes)
+    return box(
+      ui.canvas({
+        pin: { left: 0, top: (METER_H - BUDDY_H) / 2 },
+        w: BUDDY_W,
+        h: BUDDY_H,
+        viewBox: BUDDY_BOX,
+        role: "img",
+        label: levelLabel(shown),
+        shapes,
+      }),
+    )
   }
 
   /** The app's danger variant leaves an icon button plain, so the tint is drawn around it. */
@@ -500,7 +510,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
           shown.actions.map((action) => control(view, shown, action)),
         )
         const head = ui.row({ key: "opencode-sayso-head", w: "full", gap: 8, align: "center", justify: "end" }, [
-          indicator(shown),
+          indicator(shown, view.dark),
           ui.row({ grow: 1, shrink: true, minW: 0, gap: 6, align: "center", role: "status", label: shown.title }, [
             // Beside a note it is the note that gives way, never the state.
             ui.text(shown.title, {

@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-sayso"
 name = "Say So"
-version = "0.1.0"
+version = "0.1.1"
 contract = "1.22"
 entry = "init.ts"
 description = "Talk to OpenCode out loud: real-time voice calls with Grok or a local voice. Uses this computer's microphone and speaker through a helper process."

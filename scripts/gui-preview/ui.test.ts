@@ -6,13 +6,12 @@ import de from "../../gui/locales/de.json"
 import en from "../../gui/locales/en.json"
 import zh from "../../gui/locales/zh.json"
 import zht from "../../gui/locales/zht.json"
+import { buddy, poseOf, type Look } from "../../gui/ui/buddy"
 import {
   ACTIVITIES,
-  BAR_MIN,
   INTRO_MS,
   SENT_MS,
   activityText,
-  barHeights,
   buttonView,
   entryMenu,
   lastMarked,
@@ -186,13 +185,64 @@ test("activity labels are translated, unknown ones kept", () => {
   expect(activityText("constructor", t)).toBe("constructor")
 })
 
-test("the meter is still in silence and rises with the level", () => {
-  expect(barHeights(0, 7)).toEqual([BAR_MIN, BAR_MIN, BAR_MIN, BAR_MIN, BAR_MIN])
-  expect(Math.max(...barHeights(1, 0))).toBeGreaterThan(Math.max(...barHeights(0.1, 0)))
-  expect(Math.max(...barHeights(5, 0))).toBeLessThanOrEqual(18)
+const look = (pose: Look["pose"], more: Partial<Look> = {}): Look => ({ pose, muted: false, dark: true, ...more })
+
+/** The height of a shape, from the points of its path. */
+const tall = (d: string) => {
+  const ys = (d.match(/-?[\d.]+/g) ?? []).map(Number).filter((_, index) => index % 2)
+  return Math.max(...ys) - Math.min(...ys)
+}
+
+/** The bars beside the character, which are the last shapes while it listens. */
+const voice = (level: number, frame = 0) => buddy(look("listen"), level, frame).slice(-4)
+/** Its mouth, while it reads. */
+const mouth = (level: number) => buddy(look("read"), level, 0).slice(-5)
+
+test("the level is still in silence and rises with what is heard or read", () => {
   expect(smooth(0, 0.8)).toBe(0.8)
   expect(smooth(0.8, 0)).toBeLessThan(0.8)
   expect(smooth(0.005, 0)).toBe(0)
+  for (const bars of [voice, mouth]) {
+    const heights = (level: number) => bars(level).map((shape) => tall(shape.d))
+    expect(Math.max(...heights(1))).toBeGreaterThan(Math.max(...heights(0.1)))
+    expect(Math.max(...heights(5))).toBe(Math.max(...heights(1)))
+    expect(Math.max(...heights(1))).toBeLessThanOrEqual(16)
+    expect(new Set(heights(0)).size).toBe(1)
+  }
+})
+
+test("in silence nothing but a blink or a look around changes the picture", () => {
+  const frames = (pose: Look["pose"], more?: Partial<Look>) =>
+    new Set(Array.from({ length: 41 }, (_, frame) => JSON.stringify(buddy(look(pose, more), 0, frame)))).size
+  expect(frames("listen")).toBe(1)
+  expect(frames("rest")).toBe(1)
+  expect(frames("work")).toBe(3)
+  expect(buddy(look("rest"), 0, 42)).not.toEqual(buddy(look("rest"), 0, 0))
+  // Muted, its eyes are lines already.
+  expect(buddy(look("rest", { muted: true }), 0, 42)).toEqual(buddy(look("rest", { muted: true }), 0, 0))
+})
+
+test("what it does is told by its shape, not by colour alone", () => {
+  const shape = (pose: Look["pose"], muted = false) => buddy(look(pose, { muted }), 0, 0).map((each) => each.d)
+  const all = [shape("listen"), shape("read"), shape("rest"), shape("rest", true)]
+  expect(new Set(all.map((each) => each.join())).size).toBe(all.length)
+  expect(buddy(look("listen", { dark: false }), 0, 0).at(-1)?.fill).toBe("#14103a")
+  expect(voice(0).at(-1)?.fill).toBe("#c9f13d")
+})
+
+const pose = (patch: Partial<CallState> = {}, stage: Stage = "listening") => poseOf(strip(patch, stage)!)
+
+test("the pose follows what the strip shows, and muted only a reading moves it", () => {
+  expect(pose()).toBe("listen")
+  expect(pose({}, "speaking")).toBe("read")
+  expect(pose({ muted: true }, "speaking")).toBe("read")
+  expect(pose({}, "thinking")).toBe("work")
+  expect(pose({ mode: "direct", mainActivity: "running a command" })).toBe("work")
+  const draft = { id: "d", state: "speaking", text: "跑" } as const
+  expect(pose({ mode: "direct", mainActivity: "running a command", draft })).toBe("listen")
+  expect(pose({ muted: true })).toBe("rest")
+  expect(pose({ mode: "direct", muted: true, draft: { ...draft, state: "holding" } })).toBe("rest")
+  expect(pose({ noInput: "USB" })).toBe("rest")
 })
 
 test("the transcript sets earlier calls apart and labels tasks", () => {

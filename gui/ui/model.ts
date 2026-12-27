@@ -95,8 +95,8 @@ export type StripAction =
   | "retry"
   | "settings"
   | "dismiss"
-/** `mic` and `voice` move with that level; `flat` is a still meter. */
-export type Indicator = "busy" | "mic" | "voice" | "flat" | "error"
+/** `mic` and `voice` move with that level; `work` is the session busy with nothing read; `flat` is still. */
+export type Indicator = "busy" | "mic" | "voice" | "work" | "flat" | "error"
 
 export interface StripView {
   tone: Tone
@@ -302,7 +302,7 @@ export function stripView(input: StripInput): StripView | null {
   }
   return view({
     tone: state.muted ? "warning" : speaking ? "neutral" : stage === "thinking" ? "neutral" : "success",
-    indicator: speaking ? "voice" : state.muted ? "flat" : "mic",
+    indicator: speaking ? "voice" : state.muted ? "flat" : stage === "thinking" || state.mainActivity ? "work" : "mic",
     title,
     detail,
     ...(voices ? { voices } : {}),
@@ -357,22 +357,10 @@ export function moreMenu(can: { again: boolean; direct: boolean; start: boolean 
  */
 export const offersFresh = (state: Pick<CallState, "mode">) => state.mode === "conversation"
 
-export const BARS = 5
-export const BAR_MIN = 3
-const WEIGHTS = [0.5, 0.8, 1, 0.75, 0.55]
-
 /** The next displayed level: it rises at once and falls slowly, as a level meter does. */
 export function smooth(previous: number, level: number) {
   const next = level > previous ? level : previous * 0.7 + level * 0.3
   return next < 0.01 ? 0 : Math.min(1, next)
-}
-
-/** Whole-point bar heights, so that silence draws the same picture and nothing is redrawn. */
-export function barHeights(level: number, tick: number, max = 18) {
-  const reach = (max - BAR_MIN) * Math.sqrt(Math.max(0, Math.min(1, level)))
-  return WEIGHTS.map((weight, index) =>
-    Math.round(BAR_MIN + reach * weight * (0.82 + 0.18 * Math.sin(tick * 0.9 + index * 1.7))),
-  )
 }
 
 export type TranscriptItem =

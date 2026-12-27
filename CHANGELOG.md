@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- The Say So character is in the desktop app's call strip in place of the level bars: it listens while you speak,
+  looks about while your agent works and speaks the answer, moving with the sound. It keeps still when the system asks
+  for reduced motion.
+- The last moment of a reading could sound a tenth of a second late, as a click of its own, on a busy computer. It no
+  longer does.
+
 ## 0.1.0
 
 The first release of Say So: voice calls with your OpenCode session, in the desktop app and the terminal.
