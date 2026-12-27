@@ -25,6 +25,11 @@ export interface Hearing {
   heard(id: string, text: string, voice?: Judgement): void
   /** A stretch is in someone else's voice; its words follow. Only the local voice tells this early. */
   another?(id: string): void
+  /**
+   * The words of a sound too short to have been reported as a stretch, which are all of a phrase
+   * that stops or hangs up. Only the local voice tells this.
+   */
+  phrase?(id: string, text: string, voice?: Judgement): void
   /** The words of a stretch that began are lost and will not come. */
   gone(id: string): void
 }

@@ -48,12 +48,18 @@ function saying(...words: string[]) {
 }
 
 const waited = LIMITS.deliveryWait
+const checked = LIMITS.runningCheck
 beforeAll(() => {
   LIMITS.deliveryWait = 15
+  LIMITS.runningCheck = 5
 })
 afterAll(() => {
   LIMITS.deliveryWait = waited
+  LIMITS.runningCheck = checked
 })
+
+/** Waiting for a session with a run under way does not return. */
+const stillRunning = () => new Promise<never>(() => {})
 
 /** A tool call made by a reply the user has since spoken over. */
 const interrupted: ToolContext = {
@@ -1077,6 +1083,7 @@ describe("what main_send reports", () => {
     const ctx = {
       session: {
         get: async () => ({ time: { busy: 2_000, idle: 1_000 } }),
+        wait: stillRunning,
         prompt: async () => ({ id: "inbox_1" }),
       },
       event: { subscribe: () => stream },
@@ -1086,7 +1093,7 @@ describe("what main_send reports", () => {
       activity: () => {},
       error: () => {},
     })
-    await settle()
+    await Bun.sleep(LIMITS.runningCheck * 3)
     expect(bridge.status()).toStartWith("The main session is working on something that did not come from this call.")
     expect(await bridge.send("", "steer", saying("现在怎么样了？"))).toStartWith("Not read yet")
     bridge.close()
@@ -1096,7 +1103,7 @@ describe("what main_send reports", () => {
     const stream = new EventStream()
     const looked = deferred<{ time: { busy: number; idle: number } }>()
     const ctx = {
-      session: { get: () => looked.promise, prompt: async () => ({ id: "inbox_1" }) },
+      session: { get: () => looked.promise, wait: stillRunning, prompt: async () => ({ id: "inbox_1" }) },
       event: { subscribe: () => stream },
     }
     const bridge = new Bridge(ctx as never, "main", new FakeVoice(), {
@@ -1109,8 +1116,29 @@ describe("what main_send reports", () => {
     stream.emit({ type: "session.execution.succeeded", data: { sessionID: "main" } })
     await settle()
     looked.resolve({ time: { busy: 2_000, idle: 1_000 } })
-    await settle()
+    await Bun.sleep(LIMITS.runningCheck * 3)
     expect(bridge.status()).not.toContain("is working on something")
+    bridge.close()
+  })
+
+  test("does not take a session for busy that a stopped server left marked so", async () => {
+    const statuses: string[] = []
+    const ctx = {
+      session: {
+        get: async () => ({ time: { busy: 2_000, idle: 1_000 } }),
+        // It returns at once where no run is under way.
+        wait: async () => {},
+      },
+      event: { subscribe: () => new EventStream() },
+    }
+    const bridge = new Bridge(ctx as never, "main", new FakeVoice(), {
+      task: () => {},
+      activity: (_scope, busy) => statuses.push(String(busy)),
+      error: () => {},
+    })
+    await Bun.sleep(LIMITS.runningCheck * 3)
+    expect(bridge.status()).toStartWith("The main session is idle.")
+    expect(statuses).toEqual([])
     bridge.close()
   })
 })

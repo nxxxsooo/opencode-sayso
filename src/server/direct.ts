@@ -44,6 +44,7 @@ import {
 import { withTidied, type Polisher, type Tidied, type Wait } from "./polish"
 import { readable } from "./prose"
 import type { Hearing, Mouth, Spoken } from "./speech"
+import { working } from "./working"
 
 type Context = Plugin.Context
 
@@ -802,6 +803,14 @@ export class Direct implements Hearing {
   }
 
   heard(id: string, text: string, voice?: Judgement) {
+    this.take(id, text, true, voice)
+  }
+
+  /** Too short to have stopped a reading by itself, the sound was a phrase: it does so now, and is obeyed. */
+  phrase(id: string, text: string, voice?: Judgement) {
+    // Muted, or the key not held: nothing of theirs is taken.
+    if (this.winding || this.silenced || voice?.other) return
+    this.began(id)
     this.take(id, text, true, voice)
   }
 
@@ -1805,8 +1814,7 @@ export class Direct implements Hearing {
       | undefined
     if (info?.parentID) session.child = true
     if (typeof info?.title === "string") session.title = info.title
-    const busy = info?.time?.busy
-    if (busy !== undefined && busy > (info?.time?.idle ?? 0) && !session.known) session.busy = true
+    if ((await working(this.ctx, id, info)) && !session.known) session.busy = true
   }
 
   private openTasks(sessionID: string, status?: TaskStatus) {

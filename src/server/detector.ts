@@ -3,11 +3,13 @@
  *
  * `silero` is the Silero voice activity detector: a small network that tells a voice from a
  * noise of the same loudness, and hears a quiet one. It runs on this machine through
- * onnxruntime, in about a tenth of a millisecond for each piece. `loudness` needs nothing and
+ * onnxruntime, in under half a millisecond for each piece. `loudness` needs nothing and
  * stands in when that cannot be loaded: it takes whatever is loud enough for speech.
  */
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 
+import { onnx } from "./onnx"
 import { SAMPLE_RATE } from "./realtime"
 
 export interface Detector {
@@ -81,8 +83,8 @@ const FILTER = (() => {
 /** The Silero voice activity detector. Rejects when onnxruntime or the model cannot be loaded. */
 export async function silero(model = MODEL): Promise<Detector> {
   if (SAMPLE_RATE !== 24_000) throw new Error("the detector expects 24 kHz audio")
-  const ort = await import("onnxruntime-node")
-  const session = await ort.InferenceSession.create(model, { intraOpNumThreads: 1, interOpNumThreads: 1 })
+  const ort = await onnx()
+  const session = await ort.InferenceSession.create(await readFile(model))
   const rate = new ort.Tensor("int64", BigInt64Array.from([BigInt(RATE)]), [])
   let state = new ort.Tensor("float32", new Float32Array(2 * 128), [2, 1, 128])
   /** The end of the audio before this piece, for the filter, and the piece with it. */

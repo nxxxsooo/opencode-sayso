@@ -99,7 +99,7 @@ flowchart LR
    Grok to confirm it. Then it opens the call's audio relay and returns the relay's URL and one-time token, and the
    call's `mode`.
 3. **Connect.** The controller passes URL and token to the helper on stdin (`connect`). Audio flows: microphone frames
-   go helper → relay → Grok, speech comes back the same way. Other apps' audio is turned down from here on.
+   go helper → relay → Grok, speech comes back the same way. With `duck` on, other apps' audio is turned down from here on.
 4. **Talking and work.** See [Direct mode](#direct-mode) and [Conversation mode](#conversation-mode).
 5. **End.** The user says so, runs `/voice`, or presses the key. The server closes the Grok connection and the relay
    and emits `state`; the controller closes the helper, which restores other apps' audio.
@@ -109,7 +109,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   relay["relay<br/>microphone, speaker"] <--> wire["Wire<br/>ears and mouth"]
-  wire <-->|"server_vad, transcripts<br/>force_message"| grok["Grok connection"]
+  wire <-->|"speech, commits, transcripts<br/>force_message"| grok["Grok connection"]
   wire -->|"Hearing: began, partial, paused, heard"| direct["Direct"]
   direct -->|"Mouth: say, hush"| wire
   direct -->|"prompt, interrupt, permission reply"| sessions["Sessions"]
@@ -122,8 +122,14 @@ flowchart LR
 `Mouth` (`src/server/speech.ts`). `Wire` (`src/server/wire.ts`) is the one implementation of both, on the realtime
 connection. Separate speech-to-text and text-to-speech endpoints could take its place without touching `Direct`.
 
-Grok is configured with `server_vad`, no tools, and an instruction to stay out of it. The plugin never commits audio
-and never sends `response.create`.
+Grok is configured with no turn detection, no tools, and an instruction to stay out of it, and is never sent
+`response.create`. `gated` (`src/server/gate.ts`) runs the local engine's detector on the microphone and sends Grok
+the user's speech alone: what `Vad` kept from just before it, then the speech as it comes, then, after `silence` and
+`GATE.judged` of quiet, `input_audio_buffer.commit`. It reports the stretches to `Wire` as Grok would, so that
+interruption needs no round trip. xAI bills a `server_vad` session for its duration and one with manual turns for the
+audio sent and received. Without the detector (`detector: "loudness"`, or onnxruntime that does not load) Grok is
+configured with `server_vad` and hears everything; what follows about Grok's own answers and about speech Grok does
+not report is about such a call.
 
 ### The message
 
@@ -228,8 +234,7 @@ Grok's model cannot be switched off. `create_response: false` is ignored: for ev
   until then.
 
 `response.cancel` with a `response_id` is accepted without an error, and mostly comes too late: on the test call
-four of five of Grok's answers ran to their end, unheard. Their reported usage is zero. The connection is open for
-the whole call, so connected minutes count whether or not anybody speaks.
+four of five of Grok's answers ran to their end, unheard. Their reported usage is zero.
 
 A text is said with `conversation.item.create` and an item of type `force_message`; Grok speaks it word for word,
 starting about 0.6 seconds later, and its transcript is the text. A text that does not start within 5 seconds is
@@ -298,7 +303,7 @@ events a Grok connection reports, so `Wire` and `Direct` are the same for both.
 
 - **Turns.** `Vad` (`src/server/vad.ts`) makes stretches of what a detector says of each 32 ms of microphone audio
   (`src/server/detector.ts`). The detector is the Silero voice activity detector, a 2 MB network (`local/silero_vad.onnx`)
-  run in the server by `onnxruntime-node` in about 0.1 ms a piece: it tells a voice from a noise of the same loudness
+  run in the server by `onnxruntime-web` (WebAssembly) in under 0.5 ms a piece: it tells a voice from a noise of the same loudness
   and hears a quiet one. If it cannot be loaded, or fails, loudness against the noise floor stands in and a notice
   says so. 160 ms of speech begins a stretch, `silence` of quiet ends it, and 300 ms from before it go with it. A
   stretch longer than 20 s ends at the first pause of 250 ms, and at 28 s whatever goes on; no audio is left out
@@ -310,6 +315,12 @@ events a Grok connection reports, so `Wire` and `Direct` are the same for both.
   stretch are compared with the last two texts the call was given to say: when 0.6 of their pairs of words are in
   one of them (`echoes` in `local.ts`), they are reported as no words and a notice says what was left out. One word
   alone is never left out.
+- **A short stop.** Under the call's own voice "停" or "stop" can be too short to be speech by that rule. A sound
+  there that never became speech is written in the call log by its length and loudness. When 120 ms or more of it
+  was loud, within 600 ms, it is taken down once it has been quiet for 300 ms, without stopping the reading, and acts
+  only if all of it is a phrase that stops or hangs up and that phrase is not in the last texts the call was given to
+  say. One is taken down at a time, others meanwhile are dropped, and it is given up when speech begins. Muted,
+  nothing is taken; with only the user's voice, one too short to be judged is not acted on, and the call says so.
 - **Words.** Each stretch goes to the recognizers as a WAV file (`Recognizer` in `src/server/recognize.ts`), the next
   of the `recognition` list standing in for one that fails or does not answer in its share
   of 7 seconds, which is less than `DIRECT.words`. When all have failed each is asked once more in the time left.
@@ -575,7 +586,8 @@ frames is carried over to the next frame on both sides of the link.
 
 ### Ducking
 
-Other apps' audio is lowered only while the call's audio runs: from `connect`, not while the system still asks for
+Off unless the terminal client's `duck` option is on; the desktop app never does it. With it on, other apps' audio is
+lowered only while the call's audio runs: from `connect`, not while the system still asks for
 the microphone and never for a call that is refused or fails to connect. It is restored when the helper is closed
 and as soon as the audio link goes away.
 

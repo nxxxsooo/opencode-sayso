@@ -5,6 +5,7 @@ import gc
 import hashlib
 import hmac
 import json
+import math
 import os
 import queue
 import re
@@ -20,7 +21,6 @@ from pathlib import Path
 import numpy as np
 
 SAMPLE_RATE = 24000
-FRAMES_PER_SECOND = 12.5
 LANGUAGES = {"zh": "chinese", "en": "english", "auto": "auto"}
 MAX_BODY = 64 * 1024
 # Texts that may wait behind the one being spoken. More are refused, so that no one piles them up.
@@ -81,8 +81,106 @@ class VoiceError(Exception):
     """One voice's reference cannot be used; the others are not touched."""
 
 
+class Resampler:
+    """Another rate made into SAMPLE_RATE piece by piece, by a windowed sinc that keeps its place."""
+
+    def __init__(self, rate):
+        common = math.gcd(rate, SAMPLE_RATE)
+        self.up, self.down = SAMPLE_RATE // common, rate // common
+        cutoff = 0.95 * min(1.0, SAMPLE_RATE / rate)
+        self.half = math.ceil(16 / cutoff)
+        offsets = np.arange(1 - self.half, self.half + 1) - np.arange(self.up)[:, None] / self.up
+        taps = np.sinc(cutoff * offsets) * (0.5 + 0.5 * np.cos(np.pi * offsets / self.half))
+        self.taps = (taps / taps.sum(axis=1, keepdims=True)).astype(np.float32)
+        # Silence before the first sample, and where the next one out is, in 1/up of a sample in.
+        self.held = np.zeros(self.half - 1, dtype=np.float32)
+        self.at = 0
+
+    def push(self, chunk):
+        audio = np.concatenate([self.held, chunk])
+        count = max(0, -(-((len(audio) - 2 * self.half + 1) * self.up - self.at) // self.down))
+        positions = self.at + self.down * np.arange(count)
+        windows = audio[(positions // self.up)[:, None] + np.arange(2 * self.half)]
+        out = np.einsum("ij,ij->i", windows, self.taps[positions % self.up])
+        self.at += self.down * count
+        used = self.at // self.up
+        self.held, self.at = audio[used:], self.at - used * self.up
+        return out
+
+    def end(self):
+        return self.push(np.zeros(self.half, dtype=np.float32))
+
+
+# What is particular to a family of models: how a voice is made ready, how it is asked for, and
+# how many tokens a second of its sound takes. What it yields is at SAMPLE_RATE.
+
+
+class Qwen:
+    """Qwen3-TTS: cloning from a recording, or a trained speaker."""
+
+    frames_per_second = 12.5
+
+    def __init__(self, model):
+        if model.sample_rate != SAMPLE_RATE:
+            raise ValueError(f"model sample rate is {model.sample_rate}")
+        self.model = model
+        # mlx-audio caches the reference codes but recomputes the speaker embedding each time.
+        model.extract_speaker_embedding = cached_by_sound(model.extract_speaker_embedding)
+
+    def speakers(self, names):
+        """What each trained speaker is asked of the model with."""
+        if names and not {n.lower() for n in names} <= {s.lower() for s in self.model.get_supported_speakers()}:
+            raise ValueError("the model has no speaker of that name")
+        return [{"voice": name} for name in names]
+
+    def reference(self, load_audio, recording, said):
+        return {"ref_audio": load_audio(recording, sample_rate=SAMPLE_RATE), "ref_text": said}
+
+    def generate(self, text, language, max_tokens, voice):
+        for result in self.model.generate(
+            text=text,
+            **voice,
+            lang_code=language,
+            max_tokens=max_tokens,
+            stream=True,
+            streaming_interval=STREAM_INTERVAL,
+        ):
+            yield np.array(result.audio, dtype=np.float32)
+
+
+class Drama:
+    """Fish Audio Drama 3: cloning from a recording only. It tells the language from the text."""
+
+    def __init__(self, model):
+        self.model = model
+        self.frames_per_second = model.sample_rate / model.codec.frame_length
+
+    def speakers(self, names):
+        if names:
+            raise ValueError("Drama 3 has no trained speakers")
+        return []
+
+    def reference(self, load_audio, recording, said):
+        audio = load_audio(
+            recording, sample_rate=self.model.sample_rate, resampling_method=self.model.ref_audio_resampling_method
+        )
+        return {"ref_audio": audio, "ref_text": said}
+
+    def generate(self, text, language, max_tokens, voice):
+        resampler = Resampler(self.model.sample_rate)
+        results = self.model.generate(
+            text=text, **voice, max_tokens=max_tokens, stream=True, streaming_interval=STREAM_INTERVAL
+        )
+        try:
+            for result in results:
+                yield resampler.push(np.array(result.audio, dtype=np.float32))
+            yield resampler.end()
+        finally:
+            results.close()
+
+
 class Engine:
-    """Qwen3-TTS: cloning from a recording, or a trained speaker. Every method runs on the model thread."""
+    """The model and its voices. Every method runs on the model thread."""
 
     def __init__(self, model_dir, voices):
         import mlx.core as mx
@@ -91,39 +189,26 @@ class Engine:
 
         self.mx = mx
         self.model = load_model(Path(model_dir))
-        if self.model.sample_rate != SAMPLE_RATE:
-            raise ValueError(f"model sample rate is {self.model.sample_rate}")
+        self.family = (Drama if getattr(self.model, "model_type", None) == "fish_drama3" else Qwen)(self.model)
+        self.frames_per_second = self.family.frames_per_second
         self.load_audio = load_audio
         # A recording and its words, or a speaker the model has.
         self.files = {name: source for name, *source in voices}
-        trained = [source[0].lower() for source in self.files.values() if len(source) == 1]
-        if trained and not set(trained) <= {s.lower() for s in self.model.get_supported_speakers()}:
-            raise ValueError("the model has no speaker of that name")
+        trained = {name: source[0] for name, source in self.files.items() if len(source) == 1}
         # What each voice is asked of the model with.
-        self.voices = {name: {"voice": source[0]} for name, source in self.files.items() if len(source) == 1}
-        # mlx-audio caches the reference codes but recomputes the speaker embedding each time.
-        self.model.extract_speaker_embedding = cached_by_sound(self.model.extract_speaker_embedding)
+        self.voices = dict(zip(trained, self.family.speakers(list(trained.values()))))
 
     def prepare(self, voice):
         """Read the reference of a voice, when it is first needed."""
         if voice not in self.voices:
             audio, said = self.files[voice]
-            self.voices[voice] = {
-                "ref_audio": self.load_audio(str(audio), sample_rate=SAMPLE_RATE),
-                "ref_text": Path(said).read_text(encoding="utf-8").strip(),
-            }
+            self.voices[voice] = self.family.reference(
+                self.load_audio, str(audio), Path(said).read_text(encoding="utf-8").strip()
+            )
 
     def generate(self, text, language, max_tokens, seed, voice):
         self.mx.random.seed(seed)
-        for result in self.model.generate(
-            text=text,
-            **self.voices[voice],
-            lang_code=language,
-            max_tokens=max_tokens,
-            stream=True,
-            streaming_interval=STREAM_INTERVAL,
-        ):
-            yield np.array(result.audio, dtype=np.float32)
+        yield from self.family.generate(text, language, max_tokens, self.voices[voice])
 
     def interlude(self, run):
         """Run something else in the middle of a generation, and leave its random draws as they were."""
@@ -185,8 +270,8 @@ def split_text(text, limit=15.0):
     return [p for p in pieces if any(c.isalnum() for c in p)]
 
 
-def token_limit(text):
-    return int((speech_seconds(text) * 2 + 3) * FRAMES_PER_SECOND)
+def token_limit(text, frames_per_second):
+    return int((speech_seconds(text) * 2 + 3) * frames_per_second)
 
 
 class PieceError(Exception):
@@ -364,8 +449,9 @@ class Worker(threading.Thread):
         log(f"speak {outcome}: {job.sent / SAMPLE_RATE:.1f}s audio in {time.monotonic() - start:.1f}s")
 
     def piece(self, job, index, text):
-        limit = token_limit(text)
-        timeout = self.piece_timeout or 10 + 2 * limit / FRAMES_PER_SECOND
+        rate = self.engine.frames_per_second
+        limit = token_limit(text, rate)
+        timeout = self.piece_timeout or 10 + 2 * limit / rate
         for attempt in range(2):
             held, live, samples, tail = [], False, 0, Tail()
             deadline = time.monotonic() + timeout
@@ -378,7 +464,7 @@ class Worker(threading.Thread):
                     samples += len(chunk)
                     if time.monotonic() > deadline:
                         raise PieceError("timeout")
-                    if samples >= (limit - 1) * SAMPLE_RATE / FRAMES_PER_SECOND:
+                    if samples >= (limit - 1) * SAMPLE_RATE / rate:
                         raise PieceError("runaway")
                     chunk = tail.push(chunk)
                     if len(chunk):

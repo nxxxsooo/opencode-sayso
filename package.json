@@ -1,6 +1,6 @@
 {
   "name": "opencode-sayso",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Talk to OpenCode out loud: real-time voice calls with Grok or a local voice in the terminal and the desktop app",
   "keywords": [
@@ -63,7 +63,7 @@
     "e2e:conversation": "bun scripts/e2e-call.ts"
   },
   "dependencies": {
-    "onnxruntime-node": "1.24.3",
+    "onnxruntime-web": "1.24.3",
     "zod": "4.1.8"
   },
   "devDependencies": {

@@ -5,6 +5,7 @@ import path from "node:path"
 
 import { DIRECT, Direct, SENTENCE, type DraftEvent, type Screen } from "../src/server/direct"
 import { Ears, SPEAKER_MODEL } from "../src/server/ears"
+import { LIMITS } from "../src/server/limits"
 import { line } from "../src/server/phrases"
 import type { Tidied } from "../src/server/polish"
 import type { Mouth, Spoken } from "../src/server/speech"
@@ -114,6 +115,8 @@ function harness(
     release: () => {},
     /** Why no session can be made. */
     uncreatable: undefined as string | undefined,
+    /** A session's own times of when it was last busy and idle. */
+    times: {} as { busy?: number; idle?: number },
     /** Sessions that have been deleted. */
     gone: new Set<string>(),
     /** A session takes its time to be made; `make()` lets it. */
@@ -151,8 +154,10 @@ function harness(
       get: async (input: { sessionID: string }) => {
         if (state.gone.has(input.sessionID)) throw new Error("Session not found")
         const parentID = input.sessionID === "ses_child" ? "ses_a" : undefined
-        return { title: titles[input.sessionID], parentID, time: {} }
+        return { title: titles[input.sessionID], parentID, time: state.times }
       },
+      // It returns at once: no run is under way in any session.
+      wait: async () => {},
       create: async (input: Record<string, unknown>) => {
         if (state.slowCreate) await new Promise<void>((resolve) => (state.make = resolve))
         if (state.uncreatable) throw new Error(state.uncreatable)
@@ -540,6 +545,17 @@ describe("what the user says", () => {
 })
 
 describe("the session it goes to", () => {
+  test("is not taken for busy where a stopped server left it marked so", async () => {
+    const h = harness()
+    h.state.times = { busy: 2_000, idle: 1_000 }
+    await h.he.sends("帮我跑一遍测试。")
+    await h.he.sends("再跑一遍。")
+    await Bun.sleep(LIMITS.runningCheck * 2)
+    await flush()
+    await h.he.sends("跑完告诉我。")
+    expect(h.prompts.at(-1)!.metadata.saySo.call.joined).toBe(false)
+  })
+
   test("is the one on screen when they began to speak", async () => {
     const h = harness()
     h.direct.began("a", h.clock.now())
@@ -901,6 +917,45 @@ describe("a fixed phrase", () => {
     await flush()
     expect(h.controls).toEqual(["mute"])
     expect(h.prompts).toEqual([])
+  })
+})
+
+/** The session's answer is being read. */
+async function midReading() {
+  const h = harness()
+  await working(h)
+  h.session("ses_a").writes("🔊 测试都通过了。")
+  expect(h.mouth.said).toHaveLength(1)
+  return h
+}
+
+describe("a phrase said too briefly to stop a reading by itself", () => {
+  test("stops the reading and the work", async () => {
+    const h = await midReading()
+    h.direct.phrase("local_short_1", "停。")
+    await flush()
+    expect(h.mouth.hushed).toBe(1)
+    expect(h.interrupts).toEqual(["ses_a"])
+    expect(h.prompts).toHaveLength(1)
+  })
+
+  test("hangs up", async () => {
+    const h = await midReading()
+    h.direct.phrase("local_short_1", "挂了")
+    await flush()
+    expect(h.ends).toEqual(["voice: Ended by voice"])
+    expect(h.prompts).toHaveLength(1)
+  })
+
+  test("does nothing muted, or with the key of push to talk not held, or in another's voice", async () => {
+    const h = await midReading()
+    h.direct.phrase("local_short_1", "停", { score: 0.1, seconds: 0.3, other: true })
+    h.direct.muted(true)
+    h.direct.phrase("local_short_2", "停")
+    await flush()
+    expect(h.mouth.hushed).toBe(0)
+    expect(h.interrupts).toEqual([])
+    expect(h.ends).toEqual([])
   })
 })
 

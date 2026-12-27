@@ -20,6 +20,7 @@ import {
   reading,
   readerName,
   smooth,
+  stripLines,
   stripView,
   transcriptItems,
 } from "./model"
@@ -481,9 +482,10 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     const next = Math.min(...ends.map((end) => (end ?? 0) - Date.now()).filter((left) => left > 0))
     clearTimeout(lapse)
     if (Number.isFinite(next)) lapse = setTimeout(() => changed.Fire(), next)
+    const narrow = Layout.Narrow()
     return view.Memo(
       "opencode-sayso-strip",
-      `${changed.Version()}:${meterChanged.Version()}:${shownStage}:${sessionID}:${props.draft}:${view.reducedMotion}:${view.dark}`,
+      `${changed.Version()}:${meterChanged.Version()}:${shownStage}:${sessionID}:${props.draft}:${view.reducedMotion}:${view.dark}:${narrow}`,
       () => {
         const state = source.state()
         const shown = stripView({
@@ -504,22 +506,24 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         })
         stripShown = !!shown
         if (!shown) return null
+        const lines = stripLines(shown, narrow)
         // A message to act on gets its own line, so the buttons never squeeze it.
         const buttons = ui.row(
           { gap: 6, align: "center", justify: "end", wrap: true },
-          shown.actions.map((action) => control(view, shown, action)),
+          lines.actions.map((action) => control(view, shown, action)),
         )
+        const beside = !!shown.detail && !shown.important && !lines.above
         const head = ui.row({ key: "opencode-sayso-head", w: "full", gap: 8, align: "center", justify: "end" }, [
           indicator(shown, view.dark),
           ui.row({ grow: 1, shrink: true, minW: 0, gap: 6, align: "center", role: "status", label: shown.title }, [
             // Beside a note it is the note that gives way, never the state.
             ui.text(shown.title, {
-              ...(shown.detail && !shown.important ? { noWrap: true } : { shrink: true, minW: 0, truncate: true }),
+              ...(beside ? { noWrap: true } : { shrink: true, minW: 0, truncate: true }),
               size: 13,
               weight: "medium",
               color: shown.tone === "danger" ? "status-danger" : "text-strong",
             }),
-            shown.detail && !shown.important ? detail(view, shown) : null,
+            beside ? detail(view, shown) : null,
           ]),
           shown.important ? null : buttons,
         ])
@@ -556,6 +560,12 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
                     if (key === " " && !shift && !ctrl && !alt && !meta) actions.talkKey()
                   }),
                 })
+              : null,
+            lines.above
+              ? ui.row({ key: "opencode-sayso-words", w: "full", gap: 6, align: "center" }, [
+                  ui.row({ grow: 1, shrink: true, minW: 0 }, [detail(view, shown)]),
+                  ...lines.words.map((action) => control(view, shown, action)),
+                ])
               : null,
             head,
             shown.important && shown.detail
@@ -712,7 +722,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
                 text: t("ui.start"),
                 size: "small",
                 variant: "neutral",
-                disabled: !can.ok || state.phase === "closing",
+                disabled: !can.ok,
                 help: can.ok ? undefined : can.reason,
                 onPress: press(view, actions.toggle),
               }),

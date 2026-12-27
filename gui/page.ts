@@ -74,6 +74,7 @@ export interface Replacing {
 export interface Facts {
   precision?: string
   bytes?: number
+  family?: "drama3"
 }
 
 export interface SpeechModel {
@@ -158,7 +159,8 @@ export function modelRows(model: SpeechModel, data: PageData, t: Translate): Mod
   const facts = (type: "base" | "custom", folder: string) => {
     const known = model.facts?.[folder]
     const size = known?.bytes ? `${gigabytes(known.bytes)} GB` : ""
-    return [type === "base" ? "Base" : "CustomVoice", known?.precision, size].filter(Boolean).join(" · ")
+    const kind = known?.family === "drama3" ? "Drama 3" : type === "base" ? "Base" : "CustomVoice"
+    return [kind, known?.precision, size].filter(Boolean).join(" · ")
   }
   const uv = model.environment || model.uv ? "" : ` ${t("page.model.failed.noUv")}`
   /** What is being done about it is said on the model it is for. */

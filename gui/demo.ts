@@ -90,7 +90,7 @@ export const demoSetup = (name: string | null, local = "Local"): Setup | undefin
           { id: "grok", name: "Grok", kind: "grok" as const, enabled: true },
           { id: "local", name: local, kind: "local" as const, enabled: true },
         ].toSorted((a, b) =>
-          name.startsWith("page-voices") || name === "page-model-own" || name === "page-speech"
+          name.startsWith("page-voices") || ["page-model-own", "page-model-drama", "page-speech"].includes(name)
             ? b.id.localeCompare(a.id)
             : 0,
         ),
@@ -187,7 +187,7 @@ interface PageDemo {
   /** The reading-aloud list as the voices folder makes it, with or without a model for it. */
   voices?: "model" | "nomodel"
   /** What the speech model's card shows. */
-  model?: "none" | "downloading" | "failed" | "ready" | "own" | "unsuitable" | "unsupported"
+  model?: "none" | "downloading" | "failed" | "ready" | "own" | "drama" | "unsuitable" | "unsupported"
 }
 
 const PAGES: Record<string, PageDemo> = {
@@ -213,6 +213,7 @@ const PAGES: Record<string, PageDemo> = {
   "page-model-failed": { tab: "speech", model: "failed", voices: "nomodel" },
   "page-model-ready": { tab: "speech", model: "ready", voices: "model" },
   "page-model-own": { tab: "speech", model: "own", voices: "model" },
+  "page-model-drama": { tab: "speech", model: "drama", voices: "model" },
   "page-model-unsuitable": { tab: "speech", model: "unsuitable", voices: "model" },
   "page-model-unsupported": { tab: "speech", model: "unsupported" },
   "page-edit": { tab: "speech", form: { list: "speech", kind: "qwen", id: "qwen" } },
@@ -322,6 +323,13 @@ const MODELS: Record<NonNullable<PageDemo["model"]>, SpeechModel> = {
     chosen: true,
     chosenTrained: true,
     custom: { path: `${HOME}/Models/my-voice-model`, speakers: ["aria"] },
+  },
+  drama: {
+    ...MODEL,
+    chosen: true,
+    source: "chosen",
+    path: `${HOME}/Models/drama-3-8bit`,
+    facts: { [`${HOME}/Models/drama-3-8bit`]: { precision: "8-bit", bytes: 41_550_000_000, family: "drama3" } },
   },
   unsuitable: { ...MODEL, problem: { code: "voiceDesign", path: `${HOME}/Models/voice-design` } },
   unsupported: { ...none, supported: false },

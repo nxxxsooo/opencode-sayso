@@ -43,7 +43,7 @@ export function grokSpeaker(ctx: Plugin.Context, engine: Extract<Engine, { kind:
         const response = await ask(key, voice, text, signal)
         if (response.ok && response.body) return response.body
         // oxlint-disable-next-line no-await-in-loop
-        const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } | string }
+        const body = ((await response.json().catch(() => null)) ?? {}) as { error?: { message?: string } | string }
         const said = typeof body.error === "string" ? body.error : body.error?.message
         why = redact(said ?? `HTTP ${response.status}`, key.key)
         // Another voice helps only with one it does not have, another key only with a key turned away.
@@ -109,7 +109,7 @@ export function grokRecognizer(
       // oxlint-disable-next-line no-await-in-loop -- the next key only when this one is refused
       const response = await keyed(url, init)
       // oxlint-disable-next-line no-await-in-loop
-      const said = (await response.json().catch(() => ({}))) as {
+      const said = ((await response.json().catch(() => null)) ?? {}) as {
         text?: unknown
         error?: { message?: string } | string
       }

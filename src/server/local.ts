@@ -11,6 +11,7 @@ import type { CallSettings } from "../shared/rpc"
 import { loudness, silero, type Detector } from "./detector"
 import type { Judgement } from "./ears"
 import { wav } from "./pcm"
+import { command, mentions } from "./phrases"
 import { QWEN } from "./qwen"
 import { ConnectError, SAMPLE_RATE, type GrokEvent, type Upstream } from "./realtime"
 import { recognize, usable, type Recognizer } from "./recognize"
@@ -41,6 +42,8 @@ export const LOCAL = {
   failures: 2,
   /** How often the call is told that a voice being tried is still loading: less than `WIRE.stall`. */
   keepalive: 5_000,
+  /** How long a short sound under the call's own voice has to be taken down, in milliseconds. */
+  short: 2_000,
   /** Words heard under the call's own voice are its echo when this share of their pairs is in what it was saying. */
   echo: 0.6,
 }
@@ -274,6 +277,9 @@ export async function connectLocal(input: {
   const under = new Set<string>()
   /** The stretches being recognised. */
   const pending = new Set<string>()
+  /** Ends the recognition of the one short sound that may be under way. */
+  let glancing: AbortController | undefined
+  let shorts = 0
 
   const emit = (event: GrokEvent) => {
     if (!closed) handlers?.event(event)
@@ -290,13 +296,16 @@ export async function connectLocal(input: {
   let hearer = recognizers[0].name
   /** Each is told of as taking over only once. */
   const announced = new Set([hearer])
+  /** Who may be asked now: those found usable at the start, unless another has been chosen since. */
+  const askable = (send: boolean) => {
+    const now = config.recognizers()
+    const known = now.some((each) => recognizers.some((found) => found.name === each.name))
+    return (known ? recognizers : now).filter((each) => send || !each.sends)
+  }
   /** `send`: the audio may leave this computer. */
   const transcribe = (pcm: Uint8Array, send: boolean) => {
     let why = ""
-    const now = config.recognizers()
-    // Those found usable at the start, unless another has been chosen since.
-    const known = now.some((each) => recognizers.some((found) => found.name === each.name))
-    const may = (known ? recognizers : now).filter((each) => send || !each.sends)
+    const may = askable(send)
     if (!may.length) return Promise.reject(new Error("no recognizer of this computer can take it down"))
     return recognize(may, wav(pcm), {
       language,
@@ -338,10 +347,54 @@ export async function connectLocal(input: {
     emit({ kind: "user-unheard", itemID })
   }
 
+  /**
+   * A sound under the call's own voice too short to stop it for. It is taken down beside the
+   * reading, and counts only if it is all of a phrase that stops or hangs up, which is not in
+   * what was being read. One at a time: what comes meanwhile is dropped.
+   */
+  const glance = async (pcm: Uint8Array) => {
+    const note = (outcome: string) => log?.({ type: "local", short: pcm.length / ((SAMPLE_RATE * 2) / 1000), outcome })
+    if (glancing || pending.size) return note("dropped")
+    const stop = (glancing = new AbortController())
+    const reading = [...recalled, ...said]
+    try {
+      const whose = await input.judge?.(pcm).catch(() => undefined)
+      const only = !!input.onlyMine?.()
+      // With only the user's voice taken, what is not told to be theirs stays on this computer.
+      const theirs = whose?.score !== undefined && !whose.other
+      const may = askable(!only || theirs)
+      if (stop.signal.aborted || whose?.other || !may.length) return note("not taken down")
+      const signal = AbortSignal.any([hangup.signal, stop.signal])
+      const text = words(await recognize(may, wav(pcm), { language, signal, budget: LOCAL.short }))
+      if (stop.signal.aborted) return
+      const asked = command(text)
+      if (asked !== "hangup" && asked !== "stop") return note("no phrase")
+      if (reading.some((each) => mentions(each, text))) return note("in what was read")
+      if (only && !theirs) {
+        note("whose voice cannot be told")
+        return emit({
+          kind: "error",
+          message: `Too short to tell whose voice it was, so it was not acted on: ${text}`,
+        })
+      }
+      note(asked)
+      emit({ kind: "user-phrase", itemID: `local_short_${++shorts}`, text, ...(whose ? { voice: whose } : {}) })
+    } catch {
+      note("not taken down")
+    } finally {
+      if (glancing === stop) glancing = undefined
+    }
+  }
+
   const vad = new Vad(
     input.silence,
     {
+      rejected: (sound) => log?.({ type: "local", rejected: sound }),
+      short: (pcm) => void glance(pcm),
       started: (at, own) => {
+        // They are speaking: the recognizers are for that.
+        glancing?.abort()
+        glancing = undefined
         current = `local_${++stretches}`
         if (own) under.add(current)
         emit({ kind: "speech-started", itemID: current, audioStartMs: at })

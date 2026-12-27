@@ -6,6 +6,7 @@ import { compose, recent as latest, spokenPassage, type CallLine } from "./hando
 import { LIMITS } from "./limits"
 import type { ToolContext } from "./line"
 import type { CallLog } from "./log"
+import { working } from "./working"
 
 type Context = Plugin.Context
 
@@ -279,10 +280,9 @@ export class Bridge {
     const info = (await session.get?.({ sessionID: this.mainSessionID as never }).catch(() => undefined)) as
       | { time?: { busy?: number; idle?: number } }
       | undefined
-    const busy = info?.time?.busy
+    if (!(await working(this.ctx, this.mainSessionID, info))) return
     // An event that arrived meanwhile knows better.
-    if (busy === undefined || busy <= (info?.time?.idle ?? 0) || this.mainBusy || this.texts || this.closed) return
-    if (this.sawRun) return
+    if (this.mainBusy || this.sawRun || this.texts || this.closed) return
     this.mainBusy = true
     this.mainLabel = "working"
     this.events.activity("main", true, this.mainLabel)

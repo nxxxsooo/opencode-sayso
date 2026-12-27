@@ -5,8 +5,17 @@ import os from "node:os"
 import path from "node:path"
 
 import { fileUrl } from "../gui/sources"
-import { DEFAULT_MODEL, Models, inspect, locate, sourceOf, type Manifest, type ModelsSource } from "../src/server/model"
-import { safetensors } from "./support/model-folder"
+import {
+  DEFAULT_MODEL,
+  Models,
+  factsOf,
+  inspect,
+  locate,
+  sourceOf,
+  type Manifest,
+  type ModelsSource,
+} from "../src/server/model"
+import { dramaFolder, safetensors } from "./support/model-folder"
 
 const cleanups: (() => void)[] = []
 afterEach(() => cleanups.splice(0).forEach((clean) => clean()))
@@ -378,6 +387,19 @@ describe("a model of one's own", () => {
     test(`a half-copied folder with ${name} is refused`, async () => {
       const directory = folder(qwen("base"))
       spoil(directory)
+      expect(await inspect(directory)).toEqual({ problem: "incomplete" })
+    })
+
+  test("may be a Drama 3 model, which reads by reference", async () => {
+    const directory = dramaFolder(temporary())
+    expect(await inspect(directory)).toEqual({ kind: "base", family: "drama3" })
+    expect(factsOf(directory)).toMatchObject({ family: "drama3", precision: "8-bit" })
+  })
+
+  for (const file of ["codec.safetensors", "tokenizer.json"])
+    test(`a half-copied Drama 3 folder without ${file} is refused`, async () => {
+      const directory = dramaFolder(temporary())
+      rmSync(path.join(directory, file))
       expect(await inspect(directory)).toEqual({ problem: "incomplete" })
     })
 

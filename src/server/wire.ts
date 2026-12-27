@@ -222,6 +222,9 @@ export class Wire implements Mouth {
       case "user-other":
         this.hearing.another?.(event.itemID)
         return
+      case "user-phrase":
+        this.hearing.phrase?.(event.itemID, event.text, event.voice)
+        return
       case "user-unheard":
         this.hearing.gone(event.itemID)
         return

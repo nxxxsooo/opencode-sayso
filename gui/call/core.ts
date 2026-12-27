@@ -460,6 +460,8 @@ export class CallCore {
   private disposed = false
   private tearingDown = false
   private torn: Promise<void> | undefined
+  /** How often the user has hung up: a start still waiting for a call to end is withdrawn by it. */
+  private hangUps = 0
   /** A hang-up that lets the reading finish has not been answered yet. */
   private finishing = false
   private stopPulse: (() => void) | undefined
@@ -732,7 +734,24 @@ export class CallCore {
     this.notice(shortcut ? this.host.text("connectedShortcut", { shortcut }) : this.host.text("connected"), "info")
   }
 
+  /** Resolves once the call being hung up has ended, or is only reading. */
+  private closed() {
+    return new Promise<void>((resolve) => {
+      const off = this.onChange(() => {
+        if (this.state.phase === "closing") return
+        off()
+        resolve()
+      })
+    })
+  }
+
   async start(input: StartInput) {
+    // Asked for in the moment of hanging up: it starts once that call has ended.
+    if (this.state.phase === "closing") {
+      const asked = this.hangUps
+      await this.closed()
+      if (asked !== this.hangUps) return
+    }
     if (this.tearingDown) await this.torn
     // A new call does not wait for what the last one is still reading.
     if (this.state.hungUp && this.active) await this.stop()
@@ -907,9 +926,15 @@ export class CallCore {
    * `stop`, ends it at once.
    */
   hangUp(): Promise<void> {
+    this.hangUps++
     const { callID, location, phase, mode, hungUp } = this.state
     if (hungUp || phase !== "live" || mode !== "direct" || !callID) return this.stop()
     return this.finishReading(callID, location)
+  }
+
+  /** The one control: hangs up the running call; with none, or one that is ending, `start`s one. */
+  toggle(start: () => Promise<unknown>): Promise<unknown> {
+    return this.active && this.state.phase !== "closing" ? this.hangUp() : start()
   }
 
   private async finishReading(callID: string, location: Location | undefined) {
@@ -954,6 +979,8 @@ export class CallCore {
     this.set({ phase: "closing" })
     const { callID, location } = this.state
     if (callID) await this.host.rpc.stop(callID, location).catch(() => undefined)
+    // A later call is not this one's to end.
+    if (this.state.callID !== callID) return
     await this.teardown(failure)
   }
 

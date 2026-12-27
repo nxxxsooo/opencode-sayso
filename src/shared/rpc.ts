@@ -391,7 +391,14 @@ export const SaySo = define({
         from: z.object({ address: z.string(), by: z.enum(["page", "option", "env", "default"]) }),
         to: z.object({ folder: z.string(), by: z.enum(["page", "env", "default"]) }),
         /** By the folder of each model that is here. */
-        facts: z.record(z.string(), z.object({ precision: z.string().optional(), bytes: z.number().optional() })),
+        facts: z.record(
+          z.string(),
+          z.object({
+            precision: z.string().optional(),
+            bytes: z.number().optional(),
+            family: z.literal("drama3").optional(),
+          }),
+        ),
         replaces: z
           .object({
             folder: z.string(),

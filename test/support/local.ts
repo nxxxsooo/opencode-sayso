@@ -116,3 +116,19 @@ if (at >= 0) {
     rmSync(directory, { recursive: true, force: true })
   }
 }
+
+/** A sentence said by this Mac's own voice, as PCM16 mono at 24 kHz; `gain` makes it quieter. */
+export async function spoken(text: string, gain = 1) {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "opencode-sayso-said-"))
+  try {
+    const aiff = path.join(directory, "said.aiff")
+    const raw = path.join(directory, "said.pcm")
+    await Bun.$`say -o ${aiff} ${text}`.quiet()
+    await Bun.$`ffmpeg -y -loglevel error -i ${aiff} -af volume=${gain} -ar 24000 -ac 1 -f s16le ${raw}`.quiet()
+    return readFileSync(raw)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+export const canSpeak = process.platform === "darwin" && Boolean(Bun.which("say")) && Boolean(Bun.which("ffmpeg"))

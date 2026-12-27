@@ -27,7 +27,7 @@ The complete list of Rust dependencies and versions is in native/Cargo.lock; run
 The local voice tells speech from other sound with the Silero voice activity detector:
 
   local/silero_vad.onnx   MIT   https://github.com/snakers4/silero-vad (v5.1.2)
-  onnxruntime-node        MIT   https://github.com/microsoft/onnxruntime
+  onnxruntime-web         MIT   https://github.com/microsoft/onnxruntime
 
 Grok is a trademark of xAI. This project is not affiliated with or endorsed by xAI or the
 OpenCode project.

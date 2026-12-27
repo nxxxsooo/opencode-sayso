@@ -40,7 +40,7 @@ Call your OpenCode session: say what you want done, it does the work, and the re
 opencode plugin add opencode-sayso
 ```
 
-It downloads about 90 MB and takes about 230 MB of disk. **The command shows no progress: let it finish by itself.** That is seconds on a fast connection and can be over ten minutes on a slow one to npm. Then quit OpenCode fully, not only its window, and open it again.
+It downloads about 35 MB and takes about 155 MB of disk. **The command shows no progress: let it finish by itself.** That is seconds on a fast connection and can be over ten minutes on a slow one to npm. Then quit OpenCode fully, not only its window, and open it again.
 
 | Your computer             | Does it work                                      |
 | ------------------------- | ------------------------------------------------- |
@@ -74,13 +74,13 @@ In the terminal, `/voice` starts and ends a call.
 
 ## Local or Grok
 
-|                       | Local                                          | Grok                                                                      |
-| --------------------- | ---------------------------------------------- | ------------------------------------------------------------------------- |
-| You need              | An Apple silicon Mac and Hex                   | A SuperGrok subscription, an xAI key or a gateway of your own             |
-| Cost                  | None                                           | Your quota, or charged by xAI. Connected time counts while you are silent |
-| Your voice goes to    | Nowhere: it stays on your computer             | xAI, through your gateway if you use one                                  |
-| Read by               | The macOS system voice, unless you add another | Grok's voices                                                             |
-| Approving permissions | By voice or on screen                          | On screen only                                                            |
+|                       | Local                                          | Grok                                                                 |
+| --------------------- | ---------------------------------------------- | -------------------------------------------------------------------- |
+| You need              | An Apple silicon Mac and Hex                   | A SuperGrok subscription, an xAI key or a gateway of your own        |
+| Cost                  | None                                           | Your quota, or charged by xAI. In a call it is sent your speech only |
+| Your voice goes to    | Nowhere: it stays on your computer             | xAI, through your gateway if you use one                             |
+| Read by               | The macOS system voice, unless you add another | Grok's voices                                                        |
+| Approving permissions | By voice or on screen                          | On screen only                                                       |
 
 Grok is tried first. Without a Grok connection, or once its quota is used up, the call uses Local. To always use Local, put it first under **Settings → Say So → General**.
 
@@ -151,7 +151,7 @@ Local reads with the macOS system voice. To have it copy a voice you recorded:
   </picture>
 </p>
 
-**Only Qwen3-TTS models work for now.** The default is an 8-bit conversion by mlx-community of Qwen's own model, and takes about 5 GB of memory during a call. For a Qwen3-TTS model you trained, choose its folder with "Add model".
+**This is for Qwen3-TTS models**; [the reference](docs/reference.md#the-speech-model) has the details. The default is an 8-bit conversion by mlx-community of Qwen's own model, and takes about 5 GB of memory during a call. For a Qwen3-TTS model you trained, choose its folder with "Add model".
 
 **If the download does not move,** set its source to ModelScope: the same files, served in China. Downloads go through the macOS system proxy by themselves.
 

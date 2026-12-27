@@ -1,10 +1,11 @@
 /**
- * The Qwen3-TTS service of this checkout (`local/tts_server.py`), started when it is first
- * needed and ended with the call.
+ * The speech service of this checkout (`local/tts_server.py`), started when it is first
+ * needed and ended with the call. It speaks with a Qwen3-TTS or a Drama 3 model.
  */
 import { existsSync } from "node:fs"
 import path from "node:path"
 
+import { familyOf } from "./model"
 import { ConnectError } from "./realtime"
 import type { Speaker } from "./speak"
 import { health, prepareAt, speakAt } from "./tts-service"
@@ -14,6 +15,8 @@ const ROOT = path.resolve(import.meta.dir, "..", "..")
 export const QWEN = {
   /** How long the service has to load its model. */
   load: 30_000,
+  /** And to load a Drama 3 model, whose weights are some ten times as large. */
+  loadDrama: 55_000,
 }
 
 export interface QwenConfig {
@@ -82,7 +85,8 @@ async function start([config, ...others]: QwenConfig[], signal: AbortSignal) {
     }
   }
   void drain(child.stderr, true).catch(() => undefined)
-  const deadline = AbortSignal.any([AbortSignal.timeout(QWEN.load), signal])
+  const budget = familyOf(config.model) === "drama3" ? QWEN.loadDrama : QWEN.load
+  const deadline = AbortSignal.any([AbortSignal.timeout(budget), signal])
   deadline.addEventListener("abort", stop)
   try {
     if (signal.aborted) throw new Error("cancelled")
@@ -113,7 +117,7 @@ async function start([config, ...others]: QwenConfig[], signal: AbortSignal) {
   } catch (cause) {
     stop()
     if (signal.aborted) throw new ConnectError("The call was cancelled")
-    throw cannot(deadline.aborted ? `it was not ready after ${QWEN.load / 1000} seconds` : reasonOf(cause))
+    throw cannot(deadline.aborted ? `it was not ready after ${budget / 1000} seconds` : reasonOf(cause))
   }
 }
 

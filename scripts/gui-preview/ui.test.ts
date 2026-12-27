@@ -19,6 +19,7 @@ import {
   moreMenu,
   offersFresh,
   smooth,
+  stripLines,
   stripView,
   LEFT_MS,
   transcriptItems,
@@ -58,6 +59,22 @@ const strip = (patch: Partial<CallState> = {}, stage: Stage = "listening", input
   })
 
 const places = (text: string) => [...text.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]).toSorted()
+
+const hearing = () => strip({ mode: "direct", draft: { id: "d", state: "speaking", text: "run the tests" } })!
+
+describe("the user's words in a narrow window", () => {
+  test("take a line of their own with what is done with them, so the title's line stays as it was", () => {
+    const listening = strip({ mode: "direct" })!
+    const lines = stripLines(hearing(), true)
+    expect(lines.above).toBe("run the tests")
+    expect(lines.words).toEqual(["send", "discard"])
+    expect(lines.actions).toEqual(stripLines(listening, true).actions)
+  })
+
+  test("stay beside the title in a wide window", () => {
+    expect(stripLines(hearing(), false)).toEqual({ words: [], actions: hearing().actions })
+  })
+})
 
 describe("locales", () => {
   const keys = Object.keys(en).toSorted()

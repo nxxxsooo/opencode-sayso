@@ -1425,6 +1425,44 @@ describe("hanging up while something is being read", () => {
   })
 })
 
+/** A call whose hang-up the server has not answered yet. */
+async function beingHungUp() {
+  const f = fakeCall()
+  await f.live()
+  const answered = deferred<unknown>()
+  f.server.stop = () => answered.promise
+  const hanging = f.core.toggle(() => f.core.start({ sessionID: "main", location: LOCATION }))
+  f.server.stop = async () => ({ stopped: true })
+  expect(f.core.state.phase).toBe("closing")
+  const tap = () => f.core.toggle(() => f.core.start({ sessionID: "main", location: LOCATION }))
+  const started = () => f.calls.filter((call) => call.startsWith("rpc.start")).length
+  return { f, hanging, tap, started, answer: () => answered.resolve({ stopped: true }) }
+}
+
+describe("asking for a call in the moment of hanging up", () => {
+  test("starts one once the last has ended, and only one for two presses", async () => {
+    const { f, hanging, tap, started, answer } = await beingHungUp()
+    const presses = [tap(), tap()]
+    await turns()
+    expect(started()).toBe(1)
+    answer()
+    await Promise.all([hanging, ...presses])
+    expect(started()).toBe(2)
+    expect(f.core.state.phase).not.toBe("closing")
+    expect(f.core.active).toBe(true)
+  })
+
+  test("is withdrawn by hanging up again", async () => {
+    const { f, hanging, tap, started, answer } = await beingHungUp()
+    const pressed = tap()
+    const again = f.core.hangUp()
+    answer()
+    await Promise.all([hanging, pressed, again])
+    expect(started()).toBe(1)
+    expect(f.core.active).toBe(false)
+  })
+})
+
 describe("the space bar that talks from outside the strip", () => {
   const free = { talking: true, route: "session", typing: false, dialog: false }
 

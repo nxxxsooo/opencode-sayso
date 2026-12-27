@@ -1,6 +1,6 @@
 # Local TTS service
 
-Qwen3-TTS zero-shot voice cloning through mlx-audio, on Apple silicon. The voice plugin starts it for a call and stops it when the call ends (speech entries of kind `qwen` and `voice`; those with the same model share one process), or calls one that is already running at an address (kind `remote`).
+Zero-shot voice cloning with a Qwen3-TTS or a Fish Audio Drama 3 model through mlx-audio, on Apple silicon. The voice plugin starts it for a call and stops it when the call ends (speech entries of kind `qwen` and `voice`; those with the same model share one process), or calls one that is already running at an address (kind `remote`).
 
 ## Setup
 
@@ -11,6 +11,8 @@ uv sync --project local --frozen
 ```
 
 The model is a local snapshot of `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`; the service runs offline. It peaks at about 9 GB of memory.
+
+A Drama 3 folder (`model_type` `fish_drama3`) is told apart by its `config.json`. It reads by reference only, so `--speaker` is refused; `language` is ignored; a voice reads well in the language of its recording. Its 44.1 kHz sound is brought to 24 kHz here, so the contract below is the same for both. The 8-bit conversion peaks at about 45 GB. See its licence before use.
 
 ## Start
 

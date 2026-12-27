@@ -22,4 +22,6 @@ export const LIMITS = {
   readIdle: 60_000,
   /** How long main_send waits to see the coding session read a request before it says it has not. */
   deliveryWait: 1_500,
+  /** How long a session marked busy has to show that no run is under way in it. */
+  runningCheck: 150,
 }

@@ -397,7 +397,20 @@ export type ModelProblem =
   | "incomplete"
   /** Chosen as a Base model, it holds another now. */
   | "notBase"
-export type Inspected = { kind: "base" } | { kind: "custom"; speakers: string[] } | { problem: ModelProblem }
+export type Inspected =
+  | { kind: "base"; family?: "drama3" }
+  | { kind: "custom"; speakers: string[] }
+  | { problem: ModelProblem }
+
+/** Which family a folder's model is of, where it is not Qwen3-TTS. */
+export function familyOf(folder: string) {
+  try {
+    const config = JSON.parse(readFileSync(path.join(folder, "config.json"), "utf8")) as { model_type?: string }
+    return config.model_type === "fish_drama3" ? ("drama3" as const) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** Whether a safetensors file is as long as its own header says: one half copied is not. */
 function wholeWeights(tensorsFile: string) {
@@ -410,8 +423,9 @@ function wholeWeights(tensorsFile: string) {
     const header = Buffer.alloc(Number(length.readBigUInt64LE()))
     if (header.length + 8 > size) return false
     readSync(handle, header, 0, header.length, 8)
-    const tensors = Object.values(JSON.parse(header.toString()) as Record<string, { data_offsets?: number[] }>)
-    return size === 8 + header.length + Math.max(0, ...tensors.map((each) => each.data_offsets?.[1] ?? 0))
+    const tensors = Object.values(JSON.parse(header.toString()) as Record<string, { data_offsets?: number[] } | null>)
+    // `__metadata__` may be null.
+    return size === 8 + header.length + Math.max(0, ...tensors.map((each) => each?.data_offsets?.[1] ?? 0))
   } catch {
     return false
   } finally {
@@ -453,7 +467,7 @@ function weightsIn(directory: string) {
 }
 
 /** What a model's folder says of it: how its weights are kept, and how much they are. */
-export function factsOf(folder: string): { precision?: string; bytes?: number } {
+export function factsOf(folder: string): { precision?: string; bytes?: number; family?: "drama3" } {
   const own = weightsIn(folder)
   if (!own.length) return {}
   const bytes = [...own, ...weightsIn(path.join(folder, "speech_tokenizer"))].reduce(
@@ -468,7 +482,8 @@ export function factsOf(folder: string): { precision?: string; bytes?: number } 
     // The weights still say their size.
   }
   const precision = bits ? `${bits}-bit` : tensorType(own[0])
-  return { ...(precision ? { precision } : {}), bytes }
+  const family = familyOf(folder)
+  return { ...(precision ? { precision } : {}), bytes, ...(family ? { family } : {}) }
 }
 
 /** Whether every weight file is there and whole: those the index names, where there is one. */
@@ -503,6 +518,13 @@ export async function inspect(directory: string): Promise<Inspected> {
     config = JSON.parse(await readFile(path.join(directory, "config.json"), "utf8"))
   } catch {
     return { problem: "noConfig" }
+  }
+  if (config?.model_type === "fish_drama3") {
+    // It comes without an index of its weights, and with its codec beside them.
+    const whole =
+      weights(directory) &&
+      ["codec.safetensors", "tokenizer.json"].every((name) => existsSync(path.join(directory, name)))
+    return whole ? { kind: "base", family: "drama3" } : { problem: "incomplete" }
   }
   if (config?.model_type !== "qwen3_tts") return { problem: "notQwen" }
   const type = config.tts_model_type ?? "base"

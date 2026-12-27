@@ -65,8 +65,8 @@ export function createTuiPlugin(module: Core): PluginNamespace.Definition {
       const key = (action: KeyAction) => resolveKey(options.keybinds?.[action], DEFAULT_KEYS[action])
       const voice = new VoiceController(context, {
         voice: chosenVoice,
-        // Other apps' audio is turned down during calls and restored afterwards.
-        duck: options.duck !== false,
+        // Off unless asked for: a call may run beside a meeting that has to stay audible.
+        duck: options.duck === true,
       })
       const frames = new Frames(voice)
       const autoPanel = options.panel !== false
@@ -111,7 +111,8 @@ export function createTuiPlugin(module: Core): PluginNamespace.Definition {
       }
 
       const start = async (chosen?: string, fresh = false) => {
-        if (disposed || preparing !== undefined || (voice.active && !voice.state.hungUp)) return
+        const running = voice.active && !voice.state.hungUp && voice.state.phase !== "closing"
+        if (disposed || preparing !== undefined || running) return
         const attempt = ++generation
         preparing = attempt
         try {
@@ -169,7 +170,8 @@ export function createTuiPlugin(module: Core): PluginNamespace.Definition {
         return opened
       }
 
-      const toggle = () => (voice.active || preparing !== undefined ? stop() : start())
+      const toggle = () =>
+        (voice.active && voice.state.phase !== "closing") || preparing !== undefined ? stop() : start()
 
       const restartWith = async (name: string | undefined, fresh = false) => {
         if (voice.active || preparing !== undefined) await stop(() => voice.stop())

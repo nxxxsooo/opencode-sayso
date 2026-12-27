@@ -11,7 +11,7 @@ async function* post(url: string, text: string, signal: AbortSignal, key?: strin
     signal,
   })
   if (!response.ok || !response.body) {
-    const body = (await response.json().catch(() => ({}))) as { error?: string }
+    const body = ((await response.json().catch(() => null)) ?? {}) as { error?: string }
     const why = body.error ?? `HTTP ${response.status}`
     throw new Error(key ? redact(why, key) : why)
   }
@@ -33,7 +33,7 @@ export async function prepareAt(url: string, voice: string, signal: AbortSignal)
     signal,
   })
   if (response.ok) return void (await response.body?.cancel())
-  const body = (await response.json().catch(() => ({}))) as { error?: string }
+  const body = ((await response.json().catch(() => null)) ?? {}) as { error?: string }
   throw new Error(body.error ?? `HTTP ${response.status}`)
 }
 

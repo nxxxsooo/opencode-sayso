@@ -88,6 +88,17 @@ function lookup<Name extends string>(table: Record<Name, readonly string[]>, tex
   return undefined
 }
 
+/** The words of a text one by one, as `bare` writes them: a Chinese character, or a run of letters and digits. */
+const tokens = (text: string) =>
+  (text.toLowerCase().match(/\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu) ?? []).map(bare)
+
+/** Whether the words are in a text, together and in their order. */
+export function mentions(text: string, words: string) {
+  const all = tokens(text)
+  const some = tokens(words)
+  return all.some((_, at) => some.every((word, index) => all[at + index] === word))
+}
+
 /** What the stretch of speech asks the call to do, if it is one of the fixed phrases and nothing else. */
 export const command = (text: string) => lookup(COMMANDS, text)
 

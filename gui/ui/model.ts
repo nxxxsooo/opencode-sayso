@@ -106,6 +106,8 @@ export interface StripView {
   help?: string
   /** The detail names the engine and the voice, and opens the voices. */
   voices?: boolean
+  /** The detail is what the user said. */
+  words?: boolean
   /** A message the user has to act on: it may wrap. */
   important: boolean
   muted: boolean
@@ -254,12 +256,13 @@ export function stripView(input: StripInput): StripView | null {
       indicator: draft.state === "muted" ? "flat" : "mic",
       title: t(draft.state === "muted" ? "ui.heldMuted" : draft.state === "holding" ? "ui.holding" : "ui.hearing"),
       detail: draft.text || undefined,
+      words: !!draft.text,
       actions: draft.text ? ["send", "discard", ...actions] : actions,
     })
 
   // Others talk all the time in some rooms: this passes by itself.
   const left = direct && state.leftOut && input.now - state.leftOut.at < LEFT_MS ? state.leftOut : undefined
-  if (left) return view({ title: t("ui.leftOut"), detail: left.text, actions: ["keep", ...actions] })
+  if (left) return view({ title: t("ui.leftOut"), detail: left.text, words: true, actions: ["keep", ...actions] })
 
   const speaking = stage === "speaking"
   // Muted reads the same from muting to unmuting; that Grok is speaking shows in the indicator.
@@ -317,6 +320,22 @@ export function stripView(input: StripInput): StripView | null {
       : undefined,
     actions,
   })
+}
+
+/** What is done with the words themselves. */
+const WORD_ACTIONS = new Set<StripAction>(["keep", "send", "discard"])
+
+/**
+ * A narrow window has no room for the user's words between the title and the buttons. They take a
+ * line of their own with what is done with them, above the title's, which so stays where it is.
+ */
+export function stripLines(shown: StripView, narrow: boolean) {
+  if (!narrow || !shown.words) return { words: [], actions: shown.actions }
+  return {
+    words: shown.actions.filter((action) => WORD_ACTIONS.has(action)),
+    actions: shown.actions.filter((action) => !WORD_ACTIONS.has(action)),
+    above: shown.detail,
+  }
 }
 
 export type EntryItem = "edit" | "remove"

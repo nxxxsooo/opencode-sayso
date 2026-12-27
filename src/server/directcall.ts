@@ -367,8 +367,9 @@ export function openDirect(input: {
           return began
         },
         tape,
-        // The local voice throws no speech away, so nothing is listened for or sent twice.
-        ...(up.local ? { local: true } : { again: (pcm: Uint8Array) => up.audio(pcm) }),
+        // The local voice throws no speech away, so nothing is listened for or sent twice. Nor
+        // does Grok where the turns are ended on this side: it starts no answer of its own.
+        ...(up.local ? { local: true } : up.gated ? {} : { again: (pcm: Uint8Array) => up.audio(pcm) }),
         ...(up.busy ? { busy: () => up.busy!() } : {}),
         ...(up.cut ? { cut: () => up.cut!() } : {}),
         log: (entry) => log?.write(entry),

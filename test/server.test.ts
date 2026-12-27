@@ -12,7 +12,7 @@ import type { Upstream } from "../src/server/realtime"
 import { Tuning } from "../src/server/tuning"
 import { SaySo } from "../src/shared/rpc"
 import { closedPort, eventually, mockGrok, type MockGrok } from "./support/grok"
-import { fakeLocal, fakeSay, quiet, sound } from "./support/local"
+import { canSpeak, fakeLocal, fakeSay, quiet, sound, spoken as sentence } from "./support/local"
 import { modelFolder } from "./support/model-folder"
 
 const KEY = "sk-test-0123456789abcdef"
@@ -2144,16 +2144,61 @@ describe("server plugin", () => {
         .input.transcription.keyterms
       expect(heard).toEqual(expect.arrayContaining(["OpenCode", "挂断", "撤回", "发送", "静音"]))
       expect(heard.length).toBeLessThanOrEqual(100)
-      // The service tells when a stretch of speech is over, after a second of quiet.
-      expect(update.turn_detection).toEqual({ type: "server_vad", silence_duration_ms: 1_000 })
+      // The turns are ended on this side, and Grok is billed for what it is sent alone.
+      expect(update.turn_detection).toEqual({ type: null })
       // There is nobody to type to.
       expect(await voice.say(call.callID, "hello")).toEqual({ sent: false })
     })
 
-    test("takes the quiet that ends a stretch of speech from the options", async () => {
-      await direct({ silence: 1_500 })
+    test("sends Grok nothing while nobody speaks", async () => {
+      const { audio } = await direct()
+      audio.socket.send(new Uint8Array(96_000))
+      await Bun.sleep(60)
+      expect(grok.microphone()).toBe(0)
+    })
+
+    test.skipIf(!canSpeak)(
+      "sends Grok what is said, commits the turn, and stops a reading as they speak over it",
+      async () => {
+        const { voice, audio } = await direct()
+        const said = await sentence("Run the tests once more, please.")
+        const turn = Buffer.concat([quiet(1_000), said, quiet(2_000)])
+        const hear = async () => {
+          for (let at = 0; at < turn.length; at += 960) {
+            audio.socket.send(turn.subarray(at, at + 960))
+            // oxlint-disable-next-line no-await-in-loop -- not all at once, as from a microphone
+            if (at % 9_600 === 0) await Bun.sleep(1)
+          }
+        }
+        await hear()
+        await grok.until("input_audio_buffer.commit")
+        expect(grok.microphone()).toBeGreaterThan(said.length * 0.7)
+        expect(grok.microphone()).toBeLessThan(said.length + 2_000 * 48)
+        grok.emit({ type: "input_audio_buffer.committed", item_id: "item_1" })
+        const transcript = "conversation.item.input_audio_transcription.completed"
+        grok.emit({ type: transcript, item_id: "item_1", transcript: "Run the tests once more, please." })
+        await eventually(() => voice.prompts.length === 1, "the message")
+        // Nothing was said by Grok that the reading would have to wait for.
+        voice.session("execution.started")
+        voice.session("inbox.delivered", { inboxID: "inbox_1" })
+        voice.session("text.ended", { text: "🔊 测试都通过了。" })
+        await eventually(() => forced().length === 1, "the passage at Grok")
+        grok.reply("测试都通过了。", 30)
+        await eventually(() => audio.audio > 0, "the passage at the helper")
+        expect(audio.clears).toBe(0)
+        await hear()
+        await eventually(() => audio.clears === 1, "the reading to stop")
+        await grok.until("input_audio_buffer.commit", 2)
+      },
+      15_000,
+    )
+
+    test("without the detector has Grok hear everything and end the turns, after the quiet of the options", async () => {
+      const { audio } = await direct({ detector: "loudness", silence: 1_500 })
       const update = grok.received[0].session as { turn_detection: Record<string, unknown> }
-      expect(update.turn_detection.silence_duration_ms).toBe(1_500)
+      expect(update.turn_detection).toEqual({ type: "server_vad", silence_duration_ms: 1_500 })
+      audio.socket.send(new Uint8Array(960))
+      await eventually(() => grok.microphone() === 960, "microphone audio at Grok")
     })
 
     test("sends what was said to the session as it was said, and Grok's answer to it is stopped unheard", async () => {

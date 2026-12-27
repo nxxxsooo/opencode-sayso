@@ -16,8 +16,8 @@ Everything the [README](../README.md) leaves out: each option, engine and notice
 - **Only your voice, if you like.** Read a few lines in once, and on the local engine what is clearly someone else
   is not sent. Off until you do; see [Only my voice](#only-my-voice).
 - **A few fixed phrases.** "Hang up", "stop", "mute" and "withdraw" act on the call when they are all you say.
-- **Hands-free audio.** Echo cancellation and noise suppression run locally, and other apps are turned down during a
-  call. Automatic gain, off unless switched on under **Settings → Say So → General**, makes a quiet voice louder, and voices
+- **Hands-free audio.** Echo cancellation and noise suppression run locally. Other apps keep playing at their own volume.
+  Automatic gain, off unless switched on under **Settings → Say So → General**, makes a quiet voice louder, and voices
   near you with it; it applies from the next call.
 
 ## Connect Grok
@@ -231,8 +231,8 @@ Every option is optional.
 | `voices`       | `~/.config/opencode-sayso/voices`                          | Local engine: the [folder of voices](#the-folder-of-voices). `~` is your home folder.                                        |
 | `voiceModel`   | the default model                                          | Local engine: a Qwen model folder to use in its place. See [The speech model](#the-speech-model).                            |
 | `modelMirror`  | `HF_ENDPOINT`, else huggingface.co                         | Where the default model is downloaded from, unless one is picked on the settings page.                                       |
-| `detector`     | `"silero"`                                                 | Local engine: what tells speech from other sound, the Silero detector or `"loudness"` alone.                                 |
-| `silence`      | `1000`                                                     | Direct mode: milliseconds of quiet after which the service takes a stretch of speech as over.                                |
+| `detector`     | `"silero"`                                                 | What tells speech from other sound, the Silero detector or `"loudness"` alone. On Grok see below.                            |
+| `silence`      | `1000`                                                     | Direct mode: milliseconds of quiet after which a stretch of speech is taken as over.                                         |
 | `keyterms`     |                                                            | Words of your own, such as names, that Grok's transcription is to lean towards: up to 60, of 50 characters each.             |
 | `hold`         | `1000`                                                     | Direct mode, terminal: milliseconds a message then waits for you to go on. In the desktop app, "Wait for more" decides.      |
 | `polishModel`  | Claude Haiku, else a non-reasoning Grok                    | Direct mode, with polishing on: the model that tidies a message, as `"provider/id"` or `"provider/id#variant"`.              |
@@ -240,9 +240,13 @@ Every option is optional.
 | `prompt`       |                                                            | Conversation mode: a Markdown file or folder that replaces the built-in prompt ([details](../src/server/prompts/README.md)). |
 | `keybinds`     | `{ toggle: "<leader>v", mute: "ctrl+y", panel: "ctrl+s" }` | Keys for `toggle`, `mute`, `panel`, `stop`, `new` and `voice`. A key, a list of keys, or `false`.                            |
 | `panel`        | `true`                                                     | Open the transcript panel when a call starts, if the terminal is at least 140 columns wide.                                  |
-| `duck`         | `true`                                                     | Turn other apps' audio down during calls and restore it afterwards.                                                          |
+| `duck`         | `false`                                                    | In the terminal: turn other apps' audio down during calls, restored after.                                                   |
 | `log`          | `true`                                                     | Keep a local log of each call.                                                                                               |
 | `visual`       | automatic                                                  | Force the aura's drawing method: `kitty`, `herdr` or `blocks`.                                                               |
+
+On a Grok call in direct mode the Silero detector decides what Grok is sent: the user's speech and nothing else, with
+each turn ended on this computer, since Grok bills a connection that detects turns itself for as long as it is open.
+With `detector` set to `"loudness"`, or where the detector cannot be loaded, Grok hears the whole call.
 
 An option that is not known, or a value that is wrong, is named when a call is started, and no call is made until it
 is right.
@@ -333,13 +337,14 @@ flowchart LR
 
 ### What it costs, and what Grok's model still does
 
-The call runs on Grok's realtime connection, whose model cannot be switched off. For every stretch of speech it takes
-in, Grok starts an answer of its own. The plugin tells it to stop and never plays a sound of it; on a test call four
+The call runs on Grok's realtime connection, which is sent your speech and nothing else: the silence of a call costs
+nothing. Where the speech detector cannot be used, the connection hears everything and is charged for as long as it is
+open, and Grok's model cannot be switched off: for every stretch of speech it takes in, Grok starts an answer of its
+own. The plugin tells it to stop and never plays a sound of it; on a test call four
 of five such answers ran to their end unheard all the same. Whether they are charged is for the service to say: the
-usage they report is zero. The connection is open for the whole call, so connected minutes count while you are
-silent and while the session works.
+usage they report is zero.
 
-One consequence is handled. Grok starts its own answer two to three and a half seconds after your last word, and it
+One consequence is handled there. Grok starts its own answer two to three and a half seconds after your last word, and it
 does not report speech that begins just then. The plugin hears that on the microphone itself, holds the message and
 takes Grok's words for it when they come, which is when you have finished the sentence; if none come it sends the
 audio again; and if a bit is in no transcript after all, it tells you so by voice and on the strip, so you can say
@@ -360,12 +365,12 @@ In the desktop app, **Settings → Say So → Speech** has two parts: **Model**,
 those of that model. A model with a recording to read from is a **Base** model; a trained **CustomVoice** model brings
 its own voices. Speech servers and ElevenLabs are models there too. Picking a model takes the voice you last used with it.
 
-**Add model** downloads the default model, takes the folder of one Qwen3-TTS model (or one that holds just that), or
-adds a server or ElevenLabs.
+**Add model** downloads the default model, takes the folder of one Qwen3-TTS or Drama 3 model (or one that holds just
+that), or adds a server or ElevenLabs.
 There is one Base and one trained model at a time: adding another asks before it takes the place of the one there. The
 "…" on a model shows its folder, or removes a model you added (the folder stays).
 
-It works with Qwen3-TTS models. The default, `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`, is an 8-bit MLX
+It works with Qwen3-TTS and Fish Audio Drama 3 models. The default, `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`, is an 8-bit MLX
 conversion by mlx-community of Qwen's own model. "Download" fetches it at a fixed revision (about 3.1 GB), after
 installing the Python environment that runs it (`uv sync` of `local/`, about 600 MB from PyPI). Nothing is downloaded
 until you press it. [uv](https://docs.astral.sh/uv/) has to be there first (`brew install uv`): the plugin installs no
@@ -383,6 +388,19 @@ system tool.
 - It gives up after 15 seconds without data and goes on from there at the next try; a call never waits for it.
 - A copy of that revision in a Hugging Face cache (`HF_HUB_CACHE`, `HF_HOME` or `~/.cache/huggingface`) is used where
   it lies.
+
+A [Drama 3](https://huggingface.co/fishaudio/drama-3) folder in MLX form takes the Base model's place and reads your
+recordings. Compared with Qwen3-TTS:
+
+- The 8-bit conversion is about 42 GB on disk and holds about 45 GB of memory, so it needs a Mac with 64 GB or more. On
+  an M3 Max it makes sound faster than it plays.
+- A voice reads well only in the language of its recording.
+- It has no trained speakers, and takes no speakers of a Qwen3-TTS CustomVoice model.
+- It is not downloaded by the plugin.
+- Text in square brackets may be taken as a direction on how to read, not read out.
+- Its [licence](https://huggingface.co/fishaudio/drama-3) allows research and non-commercial use, and commercial use
+  while yearly revenue is under USD 500,000; it does not allow offering it to others as a speech service. Built with
+  Fish Audio.
 
 A Base model has no voice of its own. **Add voice** takes a WAV recording of 3 to 30 seconds and the words said in it,
 and puts both into the folder of voices. The voice is named after the file; pick its card to use it.

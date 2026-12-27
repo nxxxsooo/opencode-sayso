@@ -46,13 +46,38 @@ export const VAD = {
    * taken for the user.
    */
   over: { level: 0.01, share: 0.3, enough: 250, within: 600 },
+  /**
+   * A sound under the call's own voice that never was speech: it is over after this much `quiet`,
+   * and may have been a short word where its loud part is at `least` this long and all of it
+   * within `longest`.
+   */
+  short: { least: 120, quiet: 300, longest: 600 },
+}
+
+/** A sound under the call's own voice that was not taken for speech: how long and how loud. */
+export interface Rejected {
+  /** Milliseconds of it that were voiced, and of those loud enough to count. */
+  voiced: number
+  loud: number
+  /** The mean and the greatest loudness of its voiced pieces, as shares of full scale. */
+  level: number
+  peak: number
 }
 
 export interface VadHandlers {
   /** Speech began this far into the stream, in milliseconds. `own`: while the call's own voice sounded. */
   started(at: number, own: boolean): void
+  /**
+   * The sound of the stretch under way, as it comes: at its start with what was kept from before
+   * it, then piece by piece until it is over, pauses included.
+   */
+  flow?(pcm: Uint8Array): void
   /** It is over, as judged this far into the stream, and this is its sound. */
   stopped(pcm: Uint8Array, at: number): void
+  /** A sound under the call's own voice was not taken for speech, and it is over. */
+  rejected?(sound: Rejected): void
+  /** It was loud long enough to have been a short word, and this is its sound. */
+  short?(pcm: Uint8Array): void
   /** The detector failed; speech is told by loudness from here on. */
   failed?(cause: unknown): void
 }
@@ -86,6 +111,10 @@ export class Vad {
   private earlier: Frame[] = []
   private lead: Frame[] = []
   private speaking = false
+  /** The sound under the call's own voice that is being followed, to tell of it if it is never speech. */
+  private sound:
+    | (Omit<Rejected, "level"> & { frames: Frame[]; sum: number; from?: number; to?: number; last: number })
+    | undefined
   /** How loud the user's speech has been, and the sum for the stretch under way. */
   private usual: number | undefined
   private heard = { sum: 0, frames: 0 }
@@ -96,6 +125,8 @@ export class Vad {
     private detector: Detector = loudness(),
     /** Under the call's own voice, speech counts from this share of full scale. */
     private readonly over = VAD.over.level,
+    /** The longest a stretch may be; unlimited for who takes its sound as it comes. */
+    private readonly longest = VAD.longest,
   ) {}
 
   /** A stretch is open, or may be beginning. */
@@ -131,6 +162,7 @@ export class Vad {
         else this.reset()
         this.run = undefined
         this.earlier = []
+        this.sound = undefined
         continue
       }
       let likely: number | Promise<number>
@@ -175,14 +207,17 @@ export class Vad {
     else if (voiced && (this.run === undefined || this.position - length - this.lastVoiced > VAD.lead.gap))
       this.run = this.position - length
     if (voiced) this.lastVoiced = this.position
+    if (!this.speaking) this.follow(own, voiced, volume)
     if (this.speaking) {
+      this.handlers.flow?.(pcm)
       if (voiced) {
         this.heard.sum += volume
         this.heard.frames++
       }
       const quiet = this.position - this.lastVoiced
       const lasted = this.position - (this.onset ?? 0)
-      if (quiet >= this.silence || lasted >= VAD.longest || (lasted >= VAD.long && quiet >= VAD.breath)) this.stop()
+      const long = lasted >= this.longest - (VAD.longest - VAD.long)
+      if (quiet >= this.silence || lasted >= this.longest || (long && quiet >= VAD.breath)) this.stop()
       return
     }
     if (voiced) {
@@ -191,7 +226,7 @@ export class Vad {
         this.own = own
       }
       this.voiced += length
-      if (volume >= Math.max(this.over, (this.usual ?? 0) * VAD.over.share)) this.loud.push(this.position)
+      if (this.clear(volume)) this.loud.push(this.position)
       this.heard.sum += volume
       this.heard.frames++
     } else if (this.onset !== undefined && this.position - this.lastVoiced > VAD.gap) this.reset()
@@ -207,8 +242,50 @@ export class Vad {
       if (this.onset === undefined || this.voiced < VAD.enough) return
     }
     this.speaking = true
+    this.sound = undefined
     this.lead = this.led()
     this.handlers.started(this.onset, this.own)
+    this.handlers.flow?.(Buffer.concat([...this.lead, ...this.frames].map((frame) => frame.pcm)))
+  }
+
+  /** Loud enough to count as the user under the call's own voice. */
+  private clear(volume: number) {
+    return volume >= Math.max(this.over, (this.usual ?? 0) * VAD.over.share)
+  }
+
+  /** Follows a sound under the call's own voice until it is quiet, and then tells of it. */
+  private follow(own: boolean, voiced: boolean, volume: number) {
+    const length = this.detector.frame
+    const start = this.position - length
+    let sound = this.sound
+    if (sound) sound.frames.push(this.frames[this.frames.length - 1])
+    else {
+      // One that began in the quiet needs no more than ever to be speech.
+      if (!own || !voiced || (this.onset !== undefined && !this.own)) return
+      const frames = this.frames.filter((frame) => frame.end > start - VAD.preroll)
+      sound = this.sound = { frames, voiced: 0, loud: 0, sum: 0, peak: 0, last: this.position }
+    }
+    const clear = voiced && this.clear(volume)
+    if (voiced) {
+      sound.voiced += length
+      sound.sum += volume * length
+      sound.peak = Math.max(sound.peak, volume)
+    }
+    if (clear) {
+      sound.loud += length
+      sound.from ??= start
+      sound.to = this.position
+    }
+    // Once something of it was loud, what is faint does not keep it going: the reading's remnant is.
+    if (clear || (voiced && !sound.loud)) sound.last = this.position
+    if (!sound.loud) while (sound.frames[0].end <= this.position - VAD.short.longest - VAD.preroll) sound.frames.shift()
+    if (this.position - sound.last < VAD.short.quiet) return
+    this.sound = undefined
+    const { loud, from = 0, to = 0 } = sound
+    this.handlers.rejected?.({ voiced: sound.voiced, loud, level: sound.sum / sound.voiced, peak: sound.peak })
+    if (loud < VAD.short.least || to - from > VAD.short.longest) return
+    const kept = sound.frames.filter((frame) => frame.end > from - VAD.preroll && frame.end <= to + VAD.tail)
+    this.handlers.short?.(Buffer.concat(kept.map((frame) => frame.pcm)))
   }
 
   /** Drops the audio from before the pre-roll of speech that began at `onset`. */

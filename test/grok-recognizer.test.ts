@@ -82,6 +82,13 @@ describe("Grok as a recognizer", () => {
     expect(xai.asked.length).toBe(1)
   })
 
+  test("says the status when it was refused with an answer that is only null", async () => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json(null, { status: 503 }) })
+    stops.push(() => void server.stop(true))
+    const grok = grokRecognizer(ctx, "Grok", { baseURL: `http://127.0.0.1:${server.port}/v1` })
+    await expect(ask(grok)).rejects.toThrow("HTTP 503")
+  })
+
   test("goes without key terms where a gateway takes no field twice, and remembers", async () => {
     const xai = service()
     xai.state.once = true

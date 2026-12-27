@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 
 import { level, type Detector } from "../src/server/detector"
+import { judgement } from "../src/server/ears"
 import { LOCAL, connectLocal, echoes, firstSpeaker, words, type LocalConfig } from "../src/server/local"
 import type { GrokEvent, Upstream } from "../src/server/realtime"
 import { notHeard, whisper } from "../src/server/recognize"
@@ -854,5 +855,152 @@ describe("a voice tried in a call, whose model has to be loaded", () => {
       SPEAK.first = first
       LOCAL.keepalive = keepalive
     }
+  })
+})
+
+/** A connection whose recognizer says these, and a sound of this long while its voice sounds. */
+async function shortly(transcripts: string[], more: Partial<Parameters<typeof connectLocal>[0]> = {}) {
+  const local = fakeLocal()
+  cleanups.push(local.stop)
+  local.transcripts.push(...transcripts)
+  const events: GrokEvent[] = []
+  const log: Record<string, unknown>[] = []
+  const up = await connectLocal({
+    config: local.config,
+    silence: 500,
+    settings: { language: "auto" },
+    log: (entry) => log.push(entry),
+    ...more,
+  })
+  cleanups.push(() => up.close())
+  up.listen({ event: (event) => events.push(event), closed: () => {} })
+  return {
+    local,
+    up,
+    events,
+    /** A sound of this long under the call's own voice, and the quiet after it. */
+    under: (milliseconds: number) =>
+      feed((pcm) => up.audio(pcm, true), Buffer.concat([sound(milliseconds), quiet(500)])),
+    outcomes: () => log.flatMap((entry) => (entry.outcome ? [entry.outcome] : [])),
+    rejected: () => log.flatMap((entry) => (entry.rejected ? [entry.rejected] : [])),
+    log,
+  }
+}
+
+/** The voice says this now, so that it is what is being read. */
+async function sounding(f: Awaited<ReturnType<typeof shortly>>, text: string) {
+  say(f.up, text)
+  await eventually(() => f.events.some((event) => event.kind === "response-done"), "the end of it")
+  f.events.splice(0)
+}
+
+describe("a sound under the call's own voice too short to stop it", () => {
+  for (const [said, heard] of [
+    ["停。", "停。"],
+    ["Stop.", "Stop."],
+    ["挂了", "挂了"],
+  ])
+    test(`that is all "${said}" is told of, and is no stretch of speech`, async () => {
+      const f = await shortly([heard])
+      f.under(180)
+      await eventually(() => f.events.length > 0, "the phrase")
+      expect(f.events).toEqual([{ kind: "user-phrase", itemID: "local_short_1", text: heard }])
+    })
+
+  test("that is anything else does nothing: not the words, and not another phrase", async () => {
+    const f = await shortly(["好的", "静音", "stop the server"])
+    for (const _ of [1, 2, 3]) {
+      f.under(180)
+      // oxlint-disable-next-line no-await-in-loop -- one at a time
+      await eventually(() => f.outcomes().length === _, "what became of it")
+    }
+    expect(f.outcomes()).toEqual(["no phrase", "no phrase", "no phrase"])
+    expect(f.events).toEqual([])
+  })
+
+  test("is not obeyed when the phrase is in what is being read", async () => {
+    const f = await shortly(["stop", "停"])
+    await sounding(f, "Press Stop to end the run. 先停一下服务。")
+    for (const count of [1, 2]) {
+      f.under(180)
+      // oxlint-disable-next-line no-await-in-loop -- one at a time
+      await eventually(() => f.outcomes().length === count, "what became of it")
+    }
+    expect(f.outcomes()).toEqual(["in what was read", "in what was read"])
+    expect(f.events).toEqual([])
+  })
+
+  test("as short as a keystroke is not taken down at all, and its length and loudness are written", async () => {
+    const f = await shortly(["stop"])
+    f.under(40)
+    await settle()
+    expect(f.local.state.attempts).toBe(0)
+    expect(f.events).toEqual([])
+    expect(f.rejected()).toEqual([{ voiced: 40, loud: 40, level: expect.any(Number), peak: expect.any(Number) }])
+    expect(JSON.stringify(f.log.filter((entry) => entry.rejected))).not.toContain("stop")
+  })
+
+  test("as long as a cough does not stop or cut the reading", async () => {
+    const f = await shortly([""])
+    f.under(220)
+    await eventually(() => f.outcomes().length === 1, "what became of it")
+    expect(f.events).toEqual([])
+  })
+
+  test("is taken down one at a time: what comes meanwhile is dropped", async () => {
+    let asked = 0
+    let answer!: (text: string) => void
+    const f = await shortly([], {})
+    f.local.config.recognizers = () => [
+      { name: "Hex", check: async () => {}, recognize: () => (asked++, new Promise((resolve) => (answer = resolve))) },
+    ]
+    for (let count = 0; count < 5; count++) f.under(180)
+    await eventually(() => f.outcomes().length === 4, "the rest dropped")
+    expect(asked).toBe(1)
+    expect(f.outcomes()).toEqual(["dropped", "dropped", "dropped", "dropped"])
+    answer("stop")
+    await eventually(() => f.events.length === 1, "the phrase")
+  })
+
+  test("is given up when they really start to speak", async () => {
+    const signals: AbortSignal[] = []
+    const f = await shortly([])
+    f.local.config.recognizers = () => [
+      {
+        name: "Hex",
+        check: async () => {},
+        recognize: (_, { signal }) => (signals.push(signal), new Promise(() => {})),
+      },
+    ]
+    f.under(180)
+    await eventually(() => signals.length === 1, "it asked")
+    feed((pcm) => f.up.audio(pcm, true), sound(400))
+    await eventually(() => f.events.some((event) => event.kind === "speech-started"), "the speech")
+    expect(signals[0].aborted).toBe(true)
+  })
+
+  test("is not obeyed with only the user's voice taken, and says that it is too short to tell", async () => {
+    const f = await shortly(["停"], { onlyMine: () => true, judge: async () => judgement(undefined, 0.2) })
+    f.under(180)
+    await eventually(() => f.events.length > 0, "what is said of it")
+    expect(f.events).toEqual([
+      { kind: "error", message: "Too short to tell whose voice it was, so it was not acted on: 停" },
+    ])
+  })
+
+  test("in a stranger's voice is not even taken down, and in the user's own is obeyed", async () => {
+    let other = true
+    const f = await shortly(["停"], {
+      onlyMine: () => true,
+      judge: async () => ({ score: other ? 0.1 : 0.9, seconds: 0.3, other }),
+    })
+    f.under(180)
+    await eventually(() => f.outcomes().length === 1, "what became of it")
+    expect(f.local.state.attempts).toBe(0)
+    expect(f.events).toEqual([])
+    other = false
+    f.under(180)
+    await eventually(() => f.events.length > 0, "the phrase")
+    expect(f.events[0]).toMatchObject({ kind: "user-phrase", text: "停" })
   })
 })

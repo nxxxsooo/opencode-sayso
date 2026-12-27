@@ -119,8 +119,6 @@ export default plugin.defineWindow((ctx) => {
     audio: {
       input: inputFile ? { file: inputFile } : undefined,
       output: output ? (output === "none" ? "none" : { file: output }) : undefined,
-      // Other apps' audio is turned down during a call and restored afterwards.
-      duck: !inputFile && !output,
     },
     timers: {
       now: () => Date.now(),
@@ -266,7 +264,7 @@ export default plugin.defineWindow((ctx) => {
 
   const actions = {
     /** Starts a call in the session on screen, or ends the one that is running, wherever it is. */
-    toggle: () => (core.active ? core.hangUp() : start()),
+    toggle: () => core.toggle(() => start()),
     hangUp: () => core.hangUp(),
     toggleMute: () => core.toggleMute(),
     talkKey: () => core.micKey(),

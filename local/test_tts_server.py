@@ -24,6 +24,7 @@ FAKE = textwrap.dedent(
 
     class Fake:
         calls = 0
+        frames_per_second = 12.5
 
         def generate(self, text, language, max_tokens, seed, voice):
             Fake.calls += 1
@@ -366,6 +367,8 @@ class Calls(unittest.TestCase):
         happened = []
 
         class Fake:
+            frames_per_second = 12.5
+
             def generate(self, text, language, max_tokens, seed, voice):
                 happened.append(text)
                 yield np.zeros(2400, dtype=np.float32)
@@ -455,6 +458,80 @@ class Speakers(unittest.TestCase):
     def test_a_speaker_the_model_does_not_have_is_an_error(self):
         worker = self.worker(["nobody"], trained=["nobody"])
         self.assertIn("no speaker of that name", worker.error)
+
+
+class DramaFamily(unittest.TestCase):
+    """The real engine on a model that is made like Drama 3: 44.1 kHz, cloning only."""
+
+    def engine(self, voices, pieces=(4410, 1, 0, 8819)):
+        sys.path.insert(0, str(HERE))
+        from types import SimpleNamespace
+        from unittest import mock
+
+        import numpy as np
+        import tts_server
+
+        self.asked, self.loaded = [], []
+
+        def generate(**asked):
+            self.asked.append(asked)
+            at = 0
+            for size in pieces:
+                time_of = np.arange(at, at + size) / 44100
+                at += size
+                yield SimpleNamespace(audio=(0.5 * np.sin(2 * np.pi * 440 * time_of)).astype(np.float32))
+
+        def load_audio(path, **options):
+            self.loaded.append((path, options))
+            return np.zeros(8, dtype=np.float32)
+
+        model = SimpleNamespace(model_type="fish_drama3", sample_rate=44100, codec=SimpleNamespace(frame_length=2048),
+                                ref_audio_resampling_method="sinc_interp_hann", generate=generate)
+        core = SimpleNamespace(random=SimpleNamespace(seed=lambda _: None),
+                               synchronize=lambda: None, clear_cache=lambda: None)
+        modules = {
+            "mlx": SimpleNamespace(core=core),
+            "mlx.core": core,
+            "mlx_audio": SimpleNamespace(),
+            "mlx_audio.tts": SimpleNamespace(),
+            "mlx_audio.tts.utils": SimpleNamespace(load_model=lambda _: model),
+            "mlx_audio.utils": SimpleNamespace(load_audio=load_audio),
+        }
+        patched = mock.patch.dict(sys.modules, modules)
+        patched.start()
+        self.addCleanup(patched.stop)
+        return tts_server.Engine("x", voices)
+
+    def test_a_reference_is_read_at_the_models_rate_and_the_sound_comes_at_the_wire_rate(self):
+        import numpy as np
+
+        engine = self.engine([("default", "a.wav", __file__)])
+        engine.prepare("default")
+        self.assertEqual(self.loaded, [("a.wav", {"sample_rate": 44100, "resampling_method": "sinc_interp_hann"})])
+        audio = np.concatenate(list(engine.generate("Hello.", "english", 90, 0, "default")))
+        # 13230 samples at 44.1 kHz are 0.3 s, which are 7200 at 24 kHz, of the same tone and in one piece.
+        self.assertEqual(len(audio), 7200)
+        expected = 0.5 * np.sin(2 * np.pi * 440 * np.arange(7200) / 24000)
+        self.assertLess(np.abs(audio - expected)[50:-50].max(), 0.005)
+        # Neither a language nor a speaker is something it takes.
+        self.assertEqual(sorted(self.asked[0]),
+                         ["max_tokens", "ref_audio", "ref_text", "stream", "streaming_interval", "text"])
+
+    def test_it_has_no_trained_speakers(self):
+        with self.assertRaisesRegex(ValueError, "no trained speakers"):
+            self.engine([("aria", "aria")])
+
+    def test_its_token_limit_counts_its_own_frames(self):
+        import tts_server
+
+        engine = self.engine([("default", "a.wav", __file__)], pieces=(44100,))
+        engine.prepare("default")
+        worker = tts_server.Worker(lambda: engine, ["default"])
+        worker.engine = engine
+        job = tts_server.Job("Hello there my friend.", "en", "default")
+        worker.piece(job, 0, job.text)
+        self.assertAlmostEqual(job.sent, 24000, delta=1)
+        self.assertEqual(self.asked[0]["max_tokens"], tts_server.token_limit(job.text, 44100 / 2048))
 
 
 class Trimming(unittest.TestCase):

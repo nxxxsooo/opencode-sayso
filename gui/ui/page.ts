@@ -1058,6 +1058,7 @@ export function createPage(ctx: WindowContext, source: PageViewSource) {
         : null,
       on && data.voices?.problem ? words(data.voices.problem, "status-danger") : null,
       on?.records && model.adding ? recordingForm(view, data) : null,
+      on?.path && local.facts?.[on.path]?.family === "drama3" ? words(t("page.model.drama"), "text-weak") : null,
       notice ? words(notice, "text-weak") : null,
       cards.length || draft
         ? ui.settingsList({ w: "full" }, [

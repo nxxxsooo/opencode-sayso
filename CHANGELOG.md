@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2
+
+- The desktop app no longer turns other apps' sound down during a call. That also made a MacBook's built-in microphone
+  so quiet that a call heard nothing of what was said. In the terminal the `duck` option is now off unless you set it.
+- A Grok call is sent only your speech, not the silence around it, so it uses less of what Grok bills. What you say on
+  Grok appears once you have paused rather than word by word.
+- On the local engine, "stop" and "hang up" are heard while something is being read, short as they are.
+- In a narrow window your words have a line of their own in the call strip.
+- A call asked for in the moment of hanging up starts once the last one has ended.
+- A session whose server was stopped in the middle of a run is no longer shown as working.
+- The local speech service can also read with a Drama 3 model; the reference says what it needs and how it is licensed.
+- The install is smaller, about 154 MB instead of 228 MB.
+
 ## 0.1.1
 
 - The Say So character is in the desktop app's call strip in place of the level bars: it listens while you speak,

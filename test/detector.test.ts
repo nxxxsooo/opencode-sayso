@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import os from "node:os"
 import path from "node:path"
 
+import { TARGETS } from "../scripts/targets"
 import { loudness, silero, type Detector } from "../src/server/detector"
 import { Vad } from "../src/server/vad"
 import { eventually } from "./support/grok"
-import { quiet, sound } from "./support/local"
+import { canSpeak, quiet, sound, spoken } from "./support/local"
 
 const FRAME = 32 * 48
 
@@ -30,22 +29,6 @@ function noise(milliseconds: number, amplitude = 0.2) {
   }
   return pcm
 }
-
-/** A sentence said by this Mac's own voice, as PCM16 mono at 24 kHz; `gain` makes it quieter. */
-async function spoken(text: string, gain = 1) {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "opencode-sayso-detector-"))
-  try {
-    const aiff = path.join(directory, "said.aiff")
-    const raw = path.join(directory, "said.pcm")
-    await Bun.$`say -o ${aiff} ${text}`.quiet()
-    await Bun.$`ffmpeg -y -loglevel error -i ${aiff} -af volume=${gain} -ar 24000 -ac 1 -f s16le ${raw}`.quiet()
-    return readFileSync(raw)
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-}
-
-const canSpeak = process.platform === "darwin" && Boolean(Bun.which("say")) && Boolean(Bun.which("ffmpeg"))
 
 describe("the Silero detector", () => {
   test("takes neither silence, nor noise, nor a tone as loud as speech for speech", async () => {
@@ -104,4 +87,21 @@ describe("the Silero detector", () => {
       turns.close()
     },
   )
+})
+
+describe("the networks' runtime", () => {
+  for (const [target, { os: platform, cpu }] of Object.entries(TARGETS))
+    test(`loads and judges on ${target}`, async () => {
+      // A process that is told it is on that platform: a runtime with files per platform looks for that one's.
+      const code = `
+        Object.defineProperty(process, "platform", { value: "${platform}" })
+        Object.defineProperty(process, "arch", { value: "${cpu}" })
+        const { silero } = await import("./src/server/detector")
+        const detector = await silero()
+        console.log((await detector.judge(new Uint8Array(32 * 48))) < 0.5)
+        detector.close()`
+      const root = path.resolve(import.meta.dir, "..")
+      const run = await Bun.$`${process.execPath} -e ${code}`.cwd(root).nothrow().quiet()
+      expect(run.stdout.toString().trim()).toBe("true")
+    })
 })

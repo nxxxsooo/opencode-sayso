@@ -420,6 +420,11 @@ describe("the models of the Speech tab", () => {
     expect(listed[2].facts).toBe(`${t("page.model.server")} · 10.0.0.2:8000`)
   })
 
+  test("says of a Drama 3 model what it is", () => {
+    const listed = rows({ ...ready, facts: { [DEFAULT]: { family: "drama3", precision: "8-bit", bytes: 4.15e10 } } })
+    expect(listed[0].facts).toBe("Drama 3 · 8-bit · 41.5 GB")
+  })
+
   test("takes the voice last used with a model, else its first that can read", () => {
     const given = voices()
     const base = () => rows(both, given)[0]

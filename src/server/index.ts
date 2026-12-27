@@ -9,10 +9,12 @@ import { findHelper } from "../tui/helper"
 import { connectionList, resolveAuth } from "./auth"
 import { Bridge, HeldVoice } from "./bridge"
 import { background, historyFrom, quote, type HistoryEntry } from "./context"
+import { silero } from "./detector"
 import { SENTENCE, type Screen } from "./direct"
 import { DIRECT_INSTRUCTIONS, openDirect, type Emit } from "./directcall"
 import { callOn, callsIn, Ears, stopReadings } from "./ears"
 import { ELEVENLABS, addIntegration } from "./elevenlabs"
+import { gated } from "./gate"
 import { grokSpeaker } from "./grok-speech"
 import { expand } from "./handoff"
 import { hearingLack, localConfig, notSetUp, speakerAmong, type VoiceState } from "./kinds"
@@ -570,7 +572,15 @@ export default Plugin.define({
         const trace = log && process.env.OPENCODE_SAYSO_TRACE ? log : undefined
         const tuning = new Tuning(input.settings)
         const dial = async (engine: Cloud, key: string, voice: string, instructions: string, cancel: AbortSignal) => {
-          const up = await connectGrok({
+          // Without the detector Grok listens to everything and ends the turns itself.
+          const detector =
+            mode === "direct" && options.detector === "silero"
+              ? await silero().catch((cause: unknown) => {
+                  log?.write({ type: "error", message: scrub(cause instanceof Error ? cause.message : String(cause)) })
+                  return undefined
+                })
+              : undefined
+          const connected = connectGrok({
             url: realtimeURL(engine.baseURL ?? DEFAULT_BASE_URL, engine.model ?? DEFAULT_MODEL),
             key,
             secrets,
@@ -585,13 +595,26 @@ export default Plugin.define({
                     instructions: DIRECT_INSTRUCTIONS,
                     tools: [],
                     silence,
+                    manual: !!detector,
                     keyterms: [...(options.keyterms ?? []), ...PHRASES_HEARD],
                   }
                 : { voice, instructions, tools: SESSION_TOOLS, keyterms: options.keyterms }),
             },
           })
-          tuning.attach(up)
-          return up
+          const up = await connected.catch((cause: unknown) => {
+            detector?.close?.()
+            throw cause
+          })
+          const call = detector
+            ? gated(up, {
+                detector,
+                silence,
+                over: levels(input.settings?.autoGain).own,
+                log: log && ((entry) => log.write(entry)),
+              })
+            : up
+          tuning.attach(call)
+          return call
         }
         /** What stood in for what as the call started; from then on each is told as it happens. */
         const fallbacks: Fallback[] = []

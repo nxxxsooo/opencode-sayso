@@ -38,6 +38,8 @@ export type GrokEvent =
   | { kind: "user-transcript"; itemID: string; text: string; voice?: Judgement }
   /** A stretch is in someone else's voice, known before its words are. Only the local voice reports this. */
   | { kind: "user-other"; itemID: string }
+  /** A sound too short to be a stretch of speech was a phrase that acts on the call. Only the local voice reports this. */
+  | { kind: "user-phrase"; itemID: string; text: string; voice?: Judgement }
   /** The words of a stretch of speech could not be taken down. Only the local voice reports this. */
   | { kind: "user-unheard"; itemID: string }
   | { kind: "tool-call"; responseID: string; callID: string; name: string; arguments: string }
@@ -172,6 +174,11 @@ export interface SessionConfig {
   tools: readonly unknown[]
   /** Quiet after which a stretch of speech is taken as over, in milliseconds. Grok's own by default. */
   silence?: number
+  /**
+   * The turns are ended on this side (`gate.ts`): Grok detects none, and is billed for the audio
+   * it is sent and sends rather than for how long the connection is open.
+   */
+  manual?: boolean
   /** Words the transcription is to lean towards, besides the names it always is. */
   keyterms?: readonly string[]
   /** How fast Grok speaks, 0.7 to 1.5. */
@@ -193,10 +200,12 @@ export function sessionUpdate(config: SessionConfig) {
     session: {
       voice: config.voice,
       instructions: config.instructions,
-      turn_detection: {
-        type: "server_vad",
-        ...(config.silence === undefined ? {} : { silence_duration_ms: config.silence }),
-      },
+      turn_detection: config.manual
+        ? { type: null }
+        : {
+            type: "server_vad",
+            ...(config.silence === undefined ? {} : { silence_duration_ms: config.silence }),
+          },
       audio: {
         input: {
           format,
@@ -238,6 +247,8 @@ export interface Upstream {
   notice?: string
   /** It is the local voice, not Grok. */
   local?: boolean
+  /** It is sent the user's speech only, in turns ended on this side (`gate.ts`). */
+  gated?: boolean
   /** What the user is to be told of it as it is connected, each by name (`code`) as well. */
   told?: { message: string; code: string }[]
 }

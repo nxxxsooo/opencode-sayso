@@ -1,9 +1,11 @@
 /**
  * Whether a stretch of speech is in the user's own voice. A speaker model turns speech into a
  * vector; two vectors of one voice point much the same way. It runs on this machine through
- * onnxruntime, as the speech detector does.
+ * onnxruntime, as the speech detector does, on a thread of its own (`voice-worker.ts`).
  */
-import { fbank, FBANK, to16k } from "./fbank"
+import { Worker } from "node:worker_threads"
+
+import { FBANK } from "./fbank"
 
 /** Samples of 10 ms at 16 kHz. */
 const STEP = FBANK.rate / 100
@@ -50,26 +52,62 @@ export interface Embedder {
   close(): void
 }
 
-/** The least speech a vector is made of, in seconds. */
-const LEAST = 0.25
+/** What the thread of the speaker model says of a stretch, or of the model itself. */
+interface Answer {
+  id?: number
+  ready?: boolean
+  failed?: string
+  vector?: Float32Array
+  seconds: number
+}
 
 /** A speaker model. Takes PCM16 mono at the wire rate. Rejects when it cannot be loaded. */
 export async function embedder(model: string): Promise<Embedder> {
-  const ort = await import("onnxruntime-node")
-  const session = await ort.InferenceSession.create(model, { intraOpNumThreads: 1, interOpNumThreads: 1 })
+  const worker = new Worker(new URL("./voice-worker.ts", import.meta.url), { workerData: { model } })
+  const waiting = new Map<number, { resolve(answer: Answer): void; reject(cause: Error): void }>()
+  let asked = 0
+  /** Why the thread can answer no more. */
+  let gone: Error | undefined
+  const lost = (cause: Error) => {
+    gone ??= cause
+    for (const each of waiting.values()) each.reject(gone)
+    waiting.clear()
+  }
+  await new Promise<void>((resolve, reject) => {
+    worker.on("message", (answer: Answer) => {
+      if (answer.id === undefined) {
+        if (answer.ready) return resolve()
+        void worker.terminate()
+        return reject(new Error(answer.failed))
+      }
+      const one = waiting.get(answer.id)
+      waiting.delete(answer.id)
+      if (answer.failed) one?.reject(new Error(answer.failed))
+      else one?.resolve(answer)
+    })
+    worker.on("error", (cause: Error) => {
+      lost(cause)
+      reject(cause)
+    })
+    worker.on("exit", () => {
+      const cause = new Error("the speaker model's thread ended")
+      lost(cause)
+      reject(cause)
+    })
+  })
   return {
     async embed(pcm) {
-      const speech = voiced(to16k(pcm))
-      const seconds = speech.length / FBANK.rate
-      if (seconds < LEAST) return { seconds }
-      const { data, frames } = fbank(speech)
-      const result = await session.run({
-        [session.inputNames[0]]: new ort.Tensor("float32", data, [1, frames, FBANK.bands]),
+      if (gone) throw gone
+      const id = ++asked
+      const answer = await new Promise<Answer>((resolve, reject) => {
+        waiting.set(id, { resolve, reject })
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a thread has no origin
+        worker.postMessage({ id, pcm })
       })
-      return { vector: unit(Float32Array.from(result[session.outputNames[0]].data as Float32Array)), seconds }
+      return { vector: answer.vector, seconds: answer.seconds }
     },
     close() {
-      void session.release().catch(() => undefined)
+      void worker.terminate()
     },
   }
 }
