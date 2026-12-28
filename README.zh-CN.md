@@ -299,6 +299,8 @@ Mac 桌面版的快捷键：
 3. 点“添加声音”，选一段 3 到 30 秒的 WAV 录音，写下录音里说的话。
 4. 点这个声音的卡片，就用它来念。
 
+手边没有录音？[Claudia 音色包](https://github.com/nxxxsooo/sayso-voice-claudia#中文)里有中文、英文各一段，文字也写好了，配上面的模型用。录音由 Grok 生成，音色包非官方，来源写在它的页面上。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/zh/speech-dark.png">
