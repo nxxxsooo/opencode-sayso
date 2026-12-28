@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/cover-dark.png">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/cover-light.png" alt="Say So in OpenCode: two quotation marks around the call strip while an answer is read, above the message box" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/cover-dark.png">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/cover-light.png" alt="Say So in OpenCode: two quotation marks around the call strip while an answer is read, above the message box" width="100%">
   </picture>
 </p>
 
@@ -19,10 +19,10 @@ Call your OpenCode session: say what you want done, it does the work, and the re
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/use-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/use-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/use-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/use-light.webp" alt="In the OpenCode desktop app, a click on the waveform button brings up the call strip; a question is spoken and sent, the session runs a command, the answer is read aloud, and the call is hung up" width="100%">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/use-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/use-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/use-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/use-light.webp" alt="In the OpenCode desktop app, a click on the waveform button brings up the call strip; a question is spoken and sent, the session runs a command, the answer is read aloud, and the call is hung up" width="100%">
   </picture>
 </p>
 
@@ -53,10 +53,10 @@ Update with `opencode plugin update opencode-sayso`, remove with `opencode plugi
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/call-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/call-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/call-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/call-light.webp" alt="Animation: a spoken question appears as text, OpenCode works, and the character reads the answer back" width="100%">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/call-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/call-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/call-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/call-light.webp" alt="Animation: a spoken question appears as text, OpenCode works, and the character reads the answer back" width="100%">
   </picture>
 </p>
 
@@ -64,10 +64,10 @@ Update with `opencode plugin update opencode-sayso`, remove with `opencode plugi
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/interrupt-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/interrupt-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/interrupt-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/interrupt-light.webp" alt="Animation in the desktop app: an answer is being read, the user starts to speak, the reading stops at once and the new sentence is sent" width="100%">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/interrupt-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/interrupt-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/interrupt-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/interrupt-light.webp" alt="Animation in the desktop app: an answer is being read, the user starts to speak, the reading stops at once and the new sentence is sent" width="100%">
   </picture>
 </p>
 
@@ -75,10 +75,10 @@ Update with `opencode plugin update opencode-sayso`, remove with `opencode plugi
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/local-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/local-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/local-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/local-light.webp" alt="Animation: inside one Mac, the microphone hears, Hex writes the words down and the system voice reads the answer" width="100%">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/local-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/local-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/local-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/local-light.webp" alt="Animation: inside one Mac, the microphone hears, Hex writes the words down and the system voice reads the answer" width="100%">
   </picture>
 </p>
 
@@ -92,10 +92,10 @@ The character in the call strip moves with the sound of what it hears and reads.
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/strip-still-dark.png">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/strip-still-light.png">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/strip-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/strip-light.webp" alt="The call strip, animated: the character tilts to listen, looks about while OpenCode works, and hops while it reads the answer" width="100%">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/strip-still-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/strip-still-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/strip-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/strip-light.webp" alt="The call strip, animated: the character tilts to listen, looks about while OpenCode works, and hops while it reads the answer" width="100%">
   </picture>
 </p>
 
@@ -103,100 +103,100 @@ Every state of the strip in the desktop app:
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/ready-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/ready-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/ready-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/ready-light.webp" alt="Ready: the character listens for you to speak" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/ready-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/ready-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/ready-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/ready-light.webp" alt="Ready: the character listens for you to speak" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/working-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/working-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/working-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/working-light.webp" alt="Working: the character looks about while the session runs a command" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/working-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/working-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/working-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/working-light.webp" alt="Working: the character looks about while the session runs a command" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/hearing-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/hearing-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/hearing-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/hearing-light.webp" alt="Hearing you: the words appear while the character listens" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/hearing-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/hearing-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/hearing-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/hearing-light.webp" alt="Hearing you: the words appear while the character listens" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/sending-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/sending-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/sending-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/sending-light.webp" alt="Sending: the words wait a moment before they go, with Send now and Discard" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/sending-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/sending-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/sending-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/sending-light.webp" alt="Sending: the words wait a moment before they go, with Send now and Discard" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/reading-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/reading-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/reading-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/reading-light.webp" alt="Reading: the character hops while the system voice reads" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/reading-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/reading-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/reading-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/reading-light.webp" alt="Reading: the character hops while the system voice reads" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/finishing-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/finishing-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/finishing-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/finishing-light.webp" alt="Hung up: the reading is finished with the microphone closed" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/finishing-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/finishing-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/finishing-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/finishing-light.webp" alt="Hung up: the reading is finished with the microphone closed" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/muted-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/muted-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/muted-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/muted-light.webp" alt="Muted: the character shuts its eyes" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/muted-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/muted-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/muted-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/muted-light.webp" alt="Muted: the character shuts its eyes" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/push-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/push-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/push-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/push-light.webp" alt="Push to talk: the strip says to click it and hold Space" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/push-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/push-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/push-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/push-light.webp" alt="Push to talk: the strip says to click it and hold Space" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/held-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/held-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/held-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/held-light.webp" alt="Muted before the words went: they are held, not sent" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/held-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/held-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/held-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/held-light.webp" alt="Muted before the words went: they are held, not sent" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/leftout-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/leftout-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/leftout-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/leftout-light.webp" alt="Only my voice: words that do not sound like yours are left out, with a button to send them" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/leftout-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/leftout-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/leftout-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/leftout-light.webp" alt="Only my voice: words that do not sound like yours are left out, with a button to send them" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/connecting-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/connecting-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/connecting-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/connecting-light.webp" alt="Connecting: a spinner turns while the microphone and the voice are made ready" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/connecting-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/connecting-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/connecting-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/connecting-light.webp" alt="Connecting: a spinner turns while the microphone and the voice are made ready" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/reconnecting-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/reconnecting-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/reconnecting-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/reconnecting-light.webp" alt="The connection to Grok dropped and is being made again" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/reconnecting-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/reconnecting-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/reconnecting-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/reconnecting-light.webp" alt="The connection to Grok dropped and is being made again" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/asking-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/asking-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/asking-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/asking-light.webp" alt="Waiting while macOS asks whether OpenCode may use the microphone" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/asking-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/asking-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/asking-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/asking-light.webp" alt="Waiting while macOS asks whether OpenCode may use the microphone" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/parked-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/parked-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/parked-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/parked-light.webp" alt="No session is open: the words are kept until one is" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/parked-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/parked-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/parked-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/parked-light.webp" alt="No session is open: the words are kept until one is" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/silent-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/silent-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/silent-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/silent-light.webp" alt="No sound arrives from the microphone, and the strip says what to check" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/silent-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/silent-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/silent-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/silent-light.webp" alt="No sound arrives from the microphone, and the strip says what to check" width="410">
   </picture>
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/error-still-dark.webp">
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/error-still-light.webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/error-dark.webp">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/states/error-light.webp" alt="The call failed, with a button to call again" width="410">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/error-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/error-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/error-dark.webp">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/states/error-light.webp" alt="The call failed, with a button to call again" width="410">
   </picture>
 </p>
 
@@ -272,8 +272,8 @@ All under **Settings → Say So** in the desktop app.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/settings-dark.png">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/settings-light.png" alt="The Say So settings page in the desktop app" width="600">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/settings-dark.png">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/settings-light.png" alt="The Say So settings page in the desktop app" width="600">
   </picture>
 </p>
 
@@ -295,8 +295,8 @@ Local reads with the macOS system voice. To have it copy a voice you recorded:
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/speech-dark.png">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/speech-light.png" alt="The Speech tab of the Say So settings, with the model and its voices" width="600">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/speech-dark.png">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/speech-light.png" alt="The Speech tab of the Say So settings, with the model and its voices" width="600">
   </picture>
 </p>
 
@@ -335,8 +335,8 @@ Every option, every notice and how it works: [reference](https://github.com/nxxx
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/icons-dark.png">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/icons-light.png" alt="The icon in three colourings: on orange, on ink and on cream" width="600">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/icons-dark.png">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/icons-light.png" alt="The icon in three colourings: on orange, on ink and on cream" width="600">
   </picture>
 </p>
 
@@ -344,8 +344,8 @@ Every option, every notice and how it works: [reference](https://github.com/nxxx
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/character-dark.png">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/character-light.png" alt="The character with four expressions: default, listening, working and speaking" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/character-dark.png">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/character-light.png" alt="The character with four expressions: default, listening, working and speaking" width="100%">
   </picture>
 </p>
 
@@ -353,8 +353,8 @@ Every option, every notice and how it works: [reference](https://github.com/nxxx
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/palette-dark.png">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/palette-light.png" alt="The palette: Orange #FF6A3D, Ink #14103A, Cream #FFE9CF, Paper #FFF6EA, Lime #C9F13D, Pink #FF9ECB, Violet #2A1F66" width="600">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/palette-dark.png">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/palette-light.png" alt="The palette: Orange #FF6A3D, Ink #14103A, Cream #FFE9CF, Paper #FFF6EA, Lime #C9F13D, Pink #FF9ECB, Violet #2A1F66" width="600">
   </picture>
 </p>
 
