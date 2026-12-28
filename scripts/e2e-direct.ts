@@ -636,7 +636,7 @@ async function standIn() {
     )
     note("events of the session reach the plugin", wrote ? "yes" : "no session.text.ended was seen")
 
-    console.log("\n== a typed message is left alone ==")
+    console.log("\n== a typed message is sent as it is, and its answer is read ==")
     const before = forced().length
     await client.session.prompt({ sessionID: main, text: "Reply with the single word pong." })
     const typed = await eventually(
@@ -649,10 +649,17 @@ async function standIn() {
       },
       60,
     )
+    await eventually("the answer to be read", () => forced().length > before, 20).catch(() => undefined)
+    // Long enough for a second reading of it to show.
     await Bun.sleep(1_500)
     check(typed.user.metadata?.saySo === undefined, "a typed message carries nothing of the call")
     check(!typed.answer.includes(SPOKEN), "its answer marks no passage", typed.answer.slice(0, 80))
-    check(forced().length === before, "and nothing of it is read aloud")
+    const readAloud = forced().slice(before)
+    check(
+      readAloud.length === 1 && readAloud[0].includes("pong"),
+      "and its answer is read aloud, once",
+      readAloud.join(" | "),
+    )
 
     console.log("\n== a session in another directory ==")
     await voice.screen({ callID: call.callID, sessionID: other }, { location })

@@ -1,5 +1,8 @@
-<p>
-  <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/banner.png" alt="Say So 的小人在听、在干活、在念，两边是一对引号" width="100%">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/cover-dark.png">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/cover-light.png" alt="OpenCode 里的 Say So：正在念答案的通话条和输入框，两边是一对引号" width="100%">
+  </picture>
 </p>
 
 # Say So
@@ -12,25 +15,16 @@
 [![CI](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml/badge.svg)](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-ff6a3d)](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE)
 
-[安装](#install) · [第一通电话](#first-call) · [本地还是 Grok](#engines) · [平时怎么用](#use) · [设置](#settings) · [换声音](#voices) · [隐私](#privacy) · [遇到问题](#troubleshooting)
+[安装](#install) · [看点](#highlights) · [通话条里的小人](#character) · [第一通电话](#first-call) · [本地还是 Grok](#engines) · [平时怎么用](#use) · [设置](#settings) · [换声音](#voices) · [隐私](#privacy) · [遇到问题](#troubleshooting) · [设计](#design)
 
-<p>
+<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/listening-dark.png">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/listening-light.png" alt="输入框上方的通话条，显示可以说话了" width="670">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/use-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/use-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/use-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/use-light.webp" alt="在 OpenCode 桌面版里点声波按钮，通话条出现；说一个问题发进对话，它执行命令，把答案念出来，然后挂断" width="100%">
   </picture>
 </p>
-
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/reading-dark.png">
-    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/reading-light.png" alt="正在念答案的通话条，带停止按钮" width="670">
-  </picture>
-</p>
-
-- **你说的话原样发进当前对话。** 还是你平时用的模型在干活，中间没有别的模型替你改写。
-- **可以全在自己电脑上听写和朗读。** 苹果芯片的 Mac 不用账号，也不花钱。
-- **桌面版和终端都能用。** 打字和说话可以混着来。
 
 <a id="install"></a>
 
@@ -50,6 +44,161 @@ opencode plugin add opencode-sayso
 需要 OpenCode 2.6 或更新的版本。
 
 更新用 `opencode plugin update opencode-sayso`，卸载用 `opencode plugin remove opencode-sayso`。
+
+<a id="highlights"></a>
+
+## 看点
+
+**你说，它去做。** 你的话原样发进当前对话。还是你平时用的模型在干活，中间没有别的模型替你改写。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/call-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/call-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/call-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/call-light.webp" alt="动画：说出的问题变成文字，OpenCode 干活，小人把答案念出来" width="100%">
+  </picture>
+</p>
+
+**你一开口，它就停。**
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/interrupt-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/interrupt-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/interrupt-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/interrupt-light.webp" alt="桌面版里的动画：它正在念答案，用户开口，朗读马上停下，新说的话发进对话" width="100%">
+  </picture>
+</p>
+
+**可以全在自己电脑上听写和朗读。** 苹果芯片的 Mac 不用账号，也不花钱。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/local-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/local-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/local-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/local-light.webp" alt="动画：在一台 Mac 里，麦克风听，Hex 写成文字，系统声音把答案念出来" width="100%">
+  </picture>
+</p>
+
+桌面版和终端都能用。打字和说话可以混着来。
+
+<a id="character"></a>
+
+## 通话条里的小人
+
+通话条里的小人跟着它听到和念出的声音动。系统设置了减弱动态效果时，它保持不动。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/strip-still-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/strip-still-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/strip-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/strip-light.webp" alt="通话条动画：小人歪头听你说话，OpenCode 干活时左右看，念答案时蹦起来" width="100%">
+  </picture>
+</p>
+
+桌面版通话条的全部状态：
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/ready-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/ready-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/ready-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/ready-light.webp" alt="可以说话：小人等你开口" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/working-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/working-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/working-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/working-light.webp" alt="在干活：对话执行命令时，小人左右看" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/hearing-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/hearing-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/hearing-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/hearing-light.webp" alt="在听你说：文字出现，小人在听" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/sending-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/sending-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/sending-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/sending-light.webp" alt="马上发送：话停一下再发，可以立即发送或不发" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/reading-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/reading-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/reading-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/reading-light.webp" alt="在念：系统声音朗读时，小人蹦起来" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/finishing-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/finishing-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/finishing-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/finishing-light.webp" alt="已挂断：麦克风关了，把这段念完" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/muted-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/muted-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/muted-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/muted-light.webp" alt="静音：小人闭上眼睛" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/push-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/push-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/push-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/push-light.webp" alt="对讲机：通话条提示点一下再按住空格" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/held-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/held-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/held-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/held-light.webp" alt="话还没发就静音了：先留着不发" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/leftout-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/leftout-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/leftout-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/leftout-light.webp" alt="只认我的声音：不像你的话不发送，可以点按钮补发" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/connecting-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/connecting-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/connecting-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/connecting-light.webp" alt="接通中：准备麦克风和声音时，圆圈在转" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/reconnecting-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/reconnecting-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/reconnecting-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/reconnecting-light.webp" alt="和 Grok 的连接断了，正在重新连接" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/asking-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/asking-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/asking-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/asking-light.webp" alt="macOS 在询问是否允许 OpenCode 使用麦克风" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/parked-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/parked-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/parked-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/parked-light.webp" alt="没有打开的对话：话先留着，打开对话再发" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/silent-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/silent-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/silent-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/silent-light.webp" alt="麦克风没有声音，通话条说明要检查什么" width="410">
+  </picture>
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/error-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/error-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/error-dark.webp">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/states/error-light.webp" alt="通话失败，可以点按钮重新呼叫" width="410">
+  </picture>
+</p>
 
 <a id="first-call"></a>
 
@@ -121,7 +270,7 @@ Mac 桌面版的快捷键：
 
 都在桌面版的 **设置 → Say So** 里。
 
-<p>
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/settings-dark.png">
     <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/settings-light.png" alt="Say So 的设置页" width="600">
@@ -144,7 +293,7 @@ Mac 桌面版的快捷键：
 3. 点“添加声音”，选一段 3 到 30 秒的 WAV 录音，写下录音里说的话。
 4. 点这个声音的卡片，就用它来念。
 
-<p>
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/speech-dark.png">
     <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/speech-light.png" alt="Say So 设置的朗读页，上面是模型，下面是声音" width="600">
@@ -177,6 +326,37 @@ Mac 桌面版的快捷键：
 | 一句话丢了               | 它会告诉你，再说一遍就行                                     |
 
 所有选项、全部提示和工作原理，见[参考手册](https://github.com/nxxxsooo/opencode-sayso/blob/main/docs/reference.md)（英文）。从源码安装和参与开发，见[开发说明](https://github.com/nxxxsooo/opencode-sayso/blob/main/docs/development.md)（英文）。
+
+<a id="design"></a>
+
+## 设计
+
+### 图标
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/icons-dark.png">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/icons-light.png" alt="图标的三种配色：橙底、墨底、奶油底" width="600">
+  </picture>
+</p>
+
+### 小人
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/character-dark.png">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/character-light.png" alt="形象的四个表情：默认、在听、在干活、在念" width="100%">
+  </picture>
+</p>
+
+### 配色
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/palette-dark.png">
+    <img src="https://raw.githubusercontent.com/nxxxsooo/opencode-sayso/main/docs/pictures/zh/palette-light.png" alt="配色：橙 #FF6A3D，墨 #14103A，奶油 #FFE9CF，纸白 #FFF6EA，青柠 #C9F13D，粉 #FF9ECB，紫 #2A1F66" width="600">
+  </picture>
+</p>
 
 ## 来源和许可
 
