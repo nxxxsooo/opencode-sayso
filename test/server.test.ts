@@ -13,6 +13,7 @@ import { Tuning } from "../src/server/tuning"
 import { SaySo } from "../src/shared/rpc"
 import { closedPort, eventually, mockGrok, type MockGrok } from "./support/grok"
 import { canSpeak, fakeLocal, fakeSay, quiet, sound, spoken as sentence } from "./support/local"
+import { fakeHex } from "./support/meeting-hex"
 import { modelFolder } from "./support/model-folder"
 
 const KEY = "sk-test-0123456789abcdef"
@@ -43,11 +44,13 @@ async function server(
   options: Record<string, unknown>,
   keys: Record<string, string> = { Grok: KEY },
   permissions: { id: string; action: string; resources: string[] }[] = [],
+  /** What an earlier start of the plugin left: what it stored, and the conversation. */
+  left?: { storage: Map<string, unknown>; conversation: Record<string, unknown> },
 ) {
   const events: Events = []
   const prompts: Record<string, unknown>[] = []
   const replies: Record<string, unknown>[] = []
-  const storage = new Map<string, unknown>()
+  const storage = left?.storage ?? new Map<string, unknown>()
   const context: unknown[] = []
   /** Holds up the next look at the session until it is called. */
   let held: Promise<void> | undefined
@@ -75,6 +78,12 @@ async function server(
     method: "key",
   }))
   let handlers: Record<string, (input: never, tools: never) => Promise<unknown>> = {}
+  /** The one conversation a meeting can sit in. */
+  const conversation: Record<string, unknown> = left?.conversation ?? {
+    title: "Consulting",
+    time: { busy: 0, idle: 1 },
+    location: { directory: "/work/demo" },
+  }
   const ctx = {
     options,
     location: { directory: "/work/demo", project: { canonical: "/work/demo" } },
@@ -94,6 +103,13 @@ async function server(
       get: async () => ({ data: { connections } }),
     },
     session: {
+      get: async () => structuredClone(conversation),
+      list: async () => ({ data: [] }),
+      update: async (input: Record<string, unknown>) => void Object.assign(conversation, structuredClone(input)),
+      switchModel: async () => {},
+      generate: async () => ({ text: "OK" }),
+      synthetic: async () => {},
+      wait: async () => {},
       context: async () => {
         const wait = held
         held = undefined
@@ -110,7 +126,7 @@ async function server(
         return { dispose: async () => void delete hooks[name] }
       },
     },
-    model: { list: async () => ({ data: models }) },
+    model: { list: async () => ({ data: models }), default: async () => ({ data: models[0] }) },
     experimental: {
       generate: {
         text: async (input: { prompt: string; model: Record<string, unknown> }) => {
@@ -172,6 +188,7 @@ async function server(
     prompts,
     replies,
     storage,
+    conversation,
     dispose,
     models,
     generated,
@@ -303,6 +320,10 @@ function loaded(refText: string) {
 const twoServers = (chosen: string) =>
   ["a", "b"].map((id) => ({ id, kind: "openai", url: "http://h/v1", model: "m", voice: "v", enabled: id === chosen }))
 
+/** What a meeting, and a call, are told when the other stands in their way. */
+const refused = (why: string) => ({ failed: "refused", data: { why } })
+const noCall = { failed: "rejected", message: expect.stringContaining("meeting") }
+
 describe("server plugin", () => {
   let grok: MockGrok
   let stateHome: string
@@ -313,7 +334,7 @@ describe("server plugin", () => {
     const { baseURL = grok.baseURL, voice, connection, ...rest } = args[0] as Record<string, unknown>
     const cloud = { kind: "grok", baseURL, ...(voice ? { voice } : {}), ...(connection ? { connection } : {}) }
     const options = { mode: "conversation", engines: [cloud, { kind: "local" }], recognition: [], speech: [], ...rest }
-    const started = await server(options, args[1], args[2])
+    const started = await server(options, args[1], args[2], args[3])
     disposers.push(started.dispose)
     return started
   }
@@ -651,6 +672,83 @@ describe("server plugin", () => {
     expect(await voice.alive(first.callID)).toEqual({ active: false })
     expect(await voice.alive(second.callID)).toEqual({ active: true })
     expect(second.call).toBe(2)
+  })
+
+  describe("a call and a meeting", () => {
+    let hex: ReturnType<typeof fakeHex>
+    const before = process.env.OPENCODE_SAYSO_HEX
+    beforeEach(() => {
+      hex = fakeHex(stateHome)
+      process.env.OPENCODE_SAYSO_HEX = hex.program
+    })
+    afterEach(() => {
+      if (before === undefined) delete process.env.OPENCODE_SAYSO_HEX
+      else process.env.OPENCODE_SAYSO_HEX = before
+    })
+
+    type Booted = Awaited<ReturnType<typeof boot>>
+    const sit = (voice: Booted) => voice.call("meetingStart", { sessionID: "ses_main" })
+    const leave = (voice: Booted) => voice.call("meetingEnd", { sessionID: "ses_main", minutes: false })
+
+    test("no meeting starts while a call is being connected or is on", async () => {
+      const voice = await boot({})
+      const calling = voice.start()
+      expect(await sit(voice)).toMatchObject(refused("call"))
+      const call = await calling
+      expect(call.callID).toBeDefined()
+      expect(await sit(voice)).toMatchObject(refused("call"))
+      await voice.stop(call.callID)
+      expect(await sit(voice)).toMatchObject({ phase: "listening" })
+      expect(hex.read().ran).toEqual(["record"])
+    })
+
+    test("nothing is read aloud or tried while a meeting is on", async () => {
+      const voice = await boot({})
+      await sit(voice)
+      expect(await voice.read("msg_1", "read_1")).toMatchObject({ started: false, code: "inMeeting" })
+      const { lists } = (await voice.lists()) as { lists: { speech: { id: string }[] } }
+      if (lists.speech[0])
+        expect(await voice.preview({ voice: lists.speech[0].id, text: "hi", readID: "read_2" })).toMatchObject({
+          code: "inMeeting",
+        })
+      await leave(voice)
+      expect(await voice.read("msg_1", "read_3")).not.toMatchObject({ code: "inMeeting" })
+    })
+
+    test("a call that could not be made leaves a meeting free to start", async () => {
+      const voice = await boot({}, {})
+      expect((await voice.start()).failed).toBe("not_signed_in")
+      expect(await sit(voice)).toMatchObject({ phase: "listening" })
+    })
+
+    test("no call starts while a meeting is starting, on or wrapping up", async () => {
+      const voice = await boot({})
+      const other = await boot({})
+      const sitting = sit(voice)
+      expect(await other.start()).toMatchObject(noCall)
+      expect(await sitting).toMatchObject({ phase: "listening" })
+      expect(await voice.start()).toMatchObject(noCall)
+      const leaving = leave(voice)
+      expect(await voice.start()).toMatchObject(noCall)
+      await leaving
+      expect((await voice.start()).callID).toBeDefined()
+    })
+
+    test("of two meetings asked for at once, one starts", async () => {
+      const voices = [await boot({}), await boot({})]
+      const [first, second] = await Promise.all(voices.map(sit))
+      expect(first).toMatchObject({ phase: "listening" })
+      expect(second).toMatchObject(refused("meeting"))
+      expect(hex.read().ran).toEqual(["record"])
+    })
+
+    test("a call asked for as the plugin takes a recorded meeting up again is refused", async () => {
+      const voice = await boot({})
+      await sit(voice)
+      await voice.dispose()
+      const again = await boot({}, undefined, undefined, voice)
+      expect(await again.start()).toMatchObject(noCall)
+    })
   })
 
   test("the status names the audio helper for an interface that cannot look for it", async () => {

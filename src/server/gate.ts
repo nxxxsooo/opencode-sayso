@@ -4,10 +4,12 @@
  * for it by the audio it is sent. So the speech is told here, by the detector of the local engine
  * (`vad.ts`): what was kept from just before it and then the speech as it comes are sent on, and
  * when it has been quiet long enough the turn is committed. Outside this the connection sees what
- * one that detects turns would report: a stretch begun and over, then its words.
+ * one that detects turns would report: a stretch begun and over, then its words, and whose voice
+ * they are in when only the user's own is taken.
  */
 import type { Detector } from "./detector"
-import { LOCAL } from "./local"
+import type { Judgement } from "./ears"
+import { inTime, LOCAL } from "./local"
 import type { GrokEvent, Upstream } from "./realtime"
 import { Vad } from "./vad"
 
@@ -32,6 +34,8 @@ export function gated(
     silence: number
     /** Under the call's own voice, speech counts from this share of full scale. */
     over: number
+    /** Whose voice a stretch is in, when only the user's own is taken (`ears.ts`). */
+    judge?(pcm: Uint8Array): Promise<Judgement | undefined>
     log?(entry: Record<string, unknown>): void
   },
 ): Upstream {
@@ -45,6 +49,18 @@ export function gated(
   /** Stretches committed whose item Grok has yet to name, and the names it gave. */
   const committed: string[] = []
   const names = new Map<string, string>()
+  /** Whose voice each stretch is in, until its words have gone through. */
+  const voices = new Map<string, Promise<Judgement | undefined>>()
+  /** Words are handed on in the order they came. */
+  let order: Promise<void> = Promise.resolve()
+
+  const judge = async (itemID: string, whose: Promise<Judgement | undefined>) => {
+    voices.set(itemID, whose)
+    const voice = await whose
+    if (voice) input.log?.({ type: "voice", itemID, ...voice })
+    // Nobody waits for the words of someone else; once they have gone through, it is too late.
+    if (!closed && voice?.other && voices.has(itemID)) listener?.({ kind: "user-other", itemID })
+  }
 
   const vad = new Vad(
     input.silence + GATE.judged,
@@ -57,12 +73,14 @@ export function gated(
       flow: (pcm) => {
         for (let at = 0; at < pcm.length; at += GATE.piece) up.audio(pcm.subarray(at, at + GATE.piece))
       },
-      stopped: (_pcm, at) => {
+      stopped: (pcm, at) => {
         open = false
         committed.push(current)
         input.log?.({ type: "commit", itemID: current })
         up.send({ type: "input_audio_buffer.commit" })
         listener?.({ kind: "speech-stopped", itemID: current, audioEndMs: at })
+        const whose = input.judge?.(pcm).catch(() => undefined)
+        if (whose) void judge(current, whose)
       },
       failed: (cause) => input.log?.({ type: "error", message: `The speech detector failed: ${String(cause)}` }),
     },
@@ -112,8 +130,21 @@ export function gated(
             if (id && event.itemID) names.set(event.itemID, id)
             return
           }
-          if (event.kind === "user-partial" || event.kind === "user-transcript")
-            return handlers.event({ ...event, itemID: named(event.itemID) })
+          if (event.kind === "user-partial") return handlers.event({ ...event, itemID: named(event.itemID) })
+          if (event.kind === "user-transcript") {
+            const itemID = named(event.itemID)
+            const whose = voices.get(itemID)
+            if (!whose) return handlers.event({ ...event, itemID })
+            const before = order
+            const pass = async () => {
+              await before
+              const voice = await inTime(whose, LOCAL.voice)
+              voices.delete(itemID)
+              if (!closed) handlers.event({ ...event, itemID, ...(voice ? { voice } : {}) })
+            }
+            order = pass()
+            return
+          }
           handlers.event(event)
         },
       })

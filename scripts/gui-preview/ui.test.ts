@@ -72,7 +72,36 @@ describe("the user's words in a narrow window", () => {
   })
 
   test("stay beside the title in a wide window", () => {
-    expect(stripLines(hearing(), false)).toEqual({ words: [], actions: hearing().actions })
+    expect(stripLines(hearing(), false)).toEqual({ words: [], actions: hearing().actions, menued: false })
+  })
+})
+
+const offered = (patch: Partial<CallState>, stage: Stage = "listening") =>
+  strip({ mode: "direct", ...patch }, stage, { switchable: true })!.actions
+
+describe("the way to a meeting on a call's strip", () => {
+  test("is first while the call is calm, so that no other button moves", () => {
+    for (const patch of [{}, { muted: true }] as const) {
+      expect(offered(patch)).toEqual(["meeting", "more", "mute", "hangUp"])
+      expect(offered(patch).slice(1)).toEqual(strip({ mode: "direct", ...patch })!.actions)
+    }
+    expect(offered({}, "thinking")[0]).toBe("meeting")
+    expect(offered({ hungUp: true })).toEqual(["meeting", "stop"])
+  })
+
+  test("is left out while words are on their way, or something is wrong", () => {
+    const draft = { id: "d", state: "speaking" as const, text: "" }
+    expect(offered({ draft })).not.toContain("meeting")
+    expect(offered({ draft: { ...draft, text: "run the tests" } })).not.toContain("meeting")
+    expect(offered({ phase: "connecting" })).not.toContain("meeting")
+    expect(offered({ phase: "error", error: "no" })).not.toContain("meeting")
+  })
+
+  test("is in the More menu of a narrow window", () => {
+    const shown = strip({ mode: "direct" }, "listening", { switchable: true })!
+    expect(stripLines(shown, true)).toEqual({ words: [], actions: ["more", "mute", "hangUp"], menued: true })
+    expect(stripLines(shown, false).actions).toContain("meeting")
+    expect(moreMenu({ again: false, direct: true, start: true, meeting: true }, t)[0]!.id).toBe("meeting")
   })
 })
 

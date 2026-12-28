@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.0
+
+- **Sit in on a meeting** (`/listen` in the desktop app on a Mac, with [Hex](https://github.com/anomalyco/hex) and its
+  Meetings on). Hex records and transcribes. The session on screen gives you short cues in text, by itself or when you
+  ask with the light-bulb button, and writes the minutes at the end. You go on working in it as usual.
+  - The first time, a page says which model the words go to. Nothing is read aloud while a meeting is on.
+  - While Hex records a meeting, a row offers to sit in on it. **Offer to sit in** under Settings > Say So > General
+    turns it off.
+  - Hanging up within 15 seconds, before any cue, takes the start back.
+  - Only the turn that writes the minutes has no tools. A message sent during it runs once they are back.
+- A button on the call strip switches between a call and sitting in, in the same session. During a call it is there
+  while Hex records a meeting.
+- "Only my voice" works on Grok calls too. It was only applied on the Local engine, so on Grok other people's words were
+  sent although it was on.
+- An answer from another session is announced by the session's new title when something renames it as the answer ends.
+
 ## 0.1.2
 
 - The desktop app no longer turns other apps' sound down during a call. That also made a MacBook's built-in microphone

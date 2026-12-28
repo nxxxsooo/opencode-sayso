@@ -256,7 +256,7 @@ export type ReadingEvent = {
 export type ReadAnswer = {
   started: boolean
   reason?: string
-  code?: "readUnavailable" | "inCall"
+  code?: "readUnavailable" | "inCall" | "inMeeting"
   readID?: string
   url?: string
   token?: string
@@ -319,6 +319,8 @@ export interface CallHost {
   speed?(): number
   /** The engine a call would be on, by the id of its entry: what reads with no call on. */
   engine?(): string | undefined
+  /** A meeting is being recorded, which hears this computer: nothing is read aloud. */
+  meeting?(): boolean
   /** Whether the microphone's level is to be raised, as the switch stands now. */
   autoGain?(): boolean
   /** Whether calls start muted and wait for the key, as the switch stands now. */

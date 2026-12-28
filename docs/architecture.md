@@ -358,8 +358,8 @@ long it took to make; `type: "asr"` names the recognizer and its time for each s
 ### Only my voice
 
 `Ears` (`src/server/ears.ts`) keeps one vector of the user's voice and compares each stretch's with it. The vector is
-made by `voice.ts` (filter banks in `fbank.ts`, CAM++ through ONNX). `connectLocal` asks it beside the recognizer, so
-it usually costs no time, and hands the judgement on with the words; a check still running `LOCAL.voice` (300 ms) after
+made by `voice.ts` (filter banks in `fbank.ts`, CAM++ through ONNX). `connectLocal` asks it beside the recognizer, and
+`gated` as it commits a turn to Grok (`type: "voice"` in the call log has each score), so it usually costs no time, and hands the judgement on with the words; a check still running `LOCAL.voice` (300 ms) after
 the transcript is given up on and the words go through. The model is loaded as the call starts. `Direct` leaves a
 stretch out when it is clearly another voice (`EARS`, by seconds of speech) and keeps its words to be sent on request
 (`draft` with `keep`), to the screen on which the speech began. A stretch that cannot be judged is let through.

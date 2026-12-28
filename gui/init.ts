@@ -7,12 +7,14 @@ import { spaceTalks } from "./call/mickey"
 import { Player } from "./call/player"
 import { demoPage, demoVoices, demoSetup, demoState } from "./demo"
 import { LOCAL, callable, createHost } from "./host"
+import { createMeetings, meetingButton } from "./meeting"
 import { localCards } from "./page"
 import { Promotions } from "./promoted"
 import { addReplay } from "./replay"
 import { RESTARTS, callPatch, callSettings, engineStart, isVoiceID, settingsStore, firstEngine } from "./settings"
 import type { Settings, SettingsKey } from "./settings"
 import { createViews } from "./ui/index"
+import { createMeetingViews } from "./ui/meeting"
 import { grokCards, type VoiceCard } from "./ui/model"
 import { SETTINGS_PAGE, createPage } from "./ui/page"
 import { TONES, VOICES, voiceName } from "./voices"
@@ -20,6 +22,10 @@ import { TONES, VOICES, voiceName } from "./voices"
 const PANEL = "transcript"
 /** The strip is drawn by then, and can take the keyboard. */
 const ARM_AFTER = 150
+/** How often Hex is asked what it records. */
+const LOOK_EVERY = 5_000
+/** How long a switch waits for held words to go. */
+const SEND_WAIT = 5_000
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
@@ -61,6 +67,10 @@ export default plugin.defineWindow((ctx) => {
 
   const saved = Store.Value<Partial<Settings> | null>("settings", null)
   const settings = settingsStore(saved)
+  /** What a meeting is has been explained on this machine. */
+  const explained = Store.Value<boolean>("meetingExplained", false)
+  /** The recording of Hex that is not to be offered again, in any window. */
+  const dismissedRecording = Store.Value<string>("quietRecording", "")
   // Developer overrides for headless testing, as in the terminal: `--opencode-sayso-input` is a
   // WAV file to use as the microphone, `--opencode-sayso-output` is "none" or a WAV file to record
   // the speaker to.
@@ -136,6 +146,7 @@ export default plugin.defineWindow((ctx) => {
   desk.host.engine = () => firstEngine(settings.get(), shownSetup())?.id
   desk.host.autoGain = () => settings.get().autoGain
   desk.host.pushToTalk = () => settings.get().pushToTalk
+  desk.host.meeting = () => !!meetings.live()
   const core = new CallCore(desk.host)
   const player = new Player(
     desk.host,
@@ -221,19 +232,39 @@ export default plugin.defineWindow((ctx) => {
     const page = newPage()
     return Sessions.Routed() ?? (page && { id: "", serverId: page.server, directory: page.directory })
   }
-  const canCall = () => callable(target(), state(), { text: desk.text, serverName, sessionTitle })
+  // Meeting mode. The server keeps the meeting going with or without this window.
+  const meetings = createMeetings({
+    rpc: (method, input, directory, timeout) =>
+      Server.RpcAsync("sayso", method, input, { server: LOCAL, directory, timeout }),
+    events(prefix, listener) {
+      const connection = Server.OnEvent(prefix, { server: LOCAL }).Connect((event) => listener(event.type, event.data))
+      return () => connection.Disconnect()
+    },
+    now: () => Date.now(),
+  })
+  /** The call that is connecting or on took a meeting's place. */
+  let switched: number | undefined
+  const opening = () => {
+    const moving = meetings.moving()
+    return moving?.to === "meeting"
+  }
+  const canCall = () =>
+    meetings.live() || opening()
+      ? { ok: false as const, reason: I18n.T("meeting.callRefused") }
+      : callable(target(), state(), { text: desk.text, serverName, sessionTitle })
 
   const complain = (message: string) =>
     Toast.Show({ title: desk.text("name"), description: message, variant: "error", duration: 8 })
 
-  async function start(fresh = false) {
+  async function start(fresh = false, at?: ReturnType<typeof target>) {
     const able = canCall()
     if (!able.ok) return complain(able.reason)
-    const session = target()
+    const session = at ?? target()
     if (!session) return
     // Whatever is being read aloud gives way to the call.
     player.stop()
     const page = session.id ? undefined : newPage()
+    switched = undefined
     const location: Location = { directory: session.directory }
     const engine = engineStart(settings.get(), setup.Get())
     const starting = core.start({
@@ -245,6 +276,9 @@ export default plugin.defineWindow((ctx) => {
       fresh,
       prepare: () => desk.prepare(location),
     })
+    if (at) switched = core.state.startedAt
+    // The strip has been saying that the call was on its way: the call says so itself now.
+    meetings.arrived()
     // Starting a call leaves the keyboard on its strip, once that is drawn.
     setTimeout(() => views.arm(), ARM_AFTER)
     await starting
@@ -260,6 +294,83 @@ export default plugin.defineWindow((ctx) => {
       ...engineStart(settings.get(), setup.Get()),
       prepare: (location) => desk.prepare(location),
     })
+  }
+
+  /** The conversation the call that is on would leave a meeting in. */
+  function callSession() {
+    const current = state()
+    if (current.mode === "direct") {
+      const session = Sessions.Routed()
+      return session?.serverId === LOCAL ? { sessionID: session.id, directory: session.directory } : undefined
+    }
+    return current.sessionID && current.location
+      ? { sessionID: current.sessionID, directory: current.location.directory }
+      : undefined
+  }
+
+  /** What the call holds back goes, as words said to it do, before it ends. */
+  async function sendWaiting() {
+    const { draft } = core.state
+    if (!draft || draft.state === "parked") return
+    await core.draft("send", draft.id)
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(late)
+        off()
+        resolve()
+      }
+      const late = setTimeout(done, SEND_WAIT)
+      const off = core.onChange(() => {
+        if (core.state.draft?.id !== draft.id) done()
+      })
+      if (core.state.draft?.id !== draft.id) done()
+    })
+  }
+
+  async function switchToMeeting() {
+    const at = callSession()
+    if (!at) return complain(I18n.T("meeting.needSession"))
+    const go = async () => {
+      // It may have ended since the button was shown: the call goes on then, and nothing is recorded.
+      await meetings.look(at.directory)
+      if (!meetings.hex().recording) return complain(I18n.T("meeting.switch.noRecording"))
+      // Said by the strip before the call goes, so that there is no moment without one.
+      const mine = meetings.move("meeting", at.sessionID, at.directory)
+      await sendWaiting()
+      // Not a hang-up: what is being read stops with it.
+      await core.stop()
+      await meetingViews.start(at.sessionID, at.directory, mine)
+    }
+    if (explained.Get()) return go()
+    meetingViews.ask(at.sessionID, at.directory, () => {
+      explained.Set(true)
+      void guarded(go)()
+    })
+  }
+
+  async function switchToCall() {
+    const meeting = meetings.live()
+    if (!meeting) return
+    const { sessionID, directory } = meeting
+    const mine = meetings.move("call", sessionID, directory)
+    try {
+      await meetings.end(sessionID, true)
+    } catch (error) {
+      // It goes on where the server never heard of this.
+      if (meetings.of(sessionID)?.phase === "listening") {
+        meetings.arrived(mine)
+        throw error
+      }
+    }
+    await meetings.settled(sessionID)
+    if (meetings.moving() !== mine) return
+    if (meetings.of(sessionID)) complain(I18n.T("meeting.switch.noMinutes"))
+    if (Sessions.Routed()?.id !== sessionID) Tabs.Open({ server: LOCAL, sessionId: sessionID, focus: true })
+    try {
+      await start(false, { id: sessionID, serverId: LOCAL, directory } as ReturnType<typeof target>)
+    } finally {
+      meetings.arrived(mine)
+    }
   }
 
   const actions = {
@@ -338,6 +449,98 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
+  const meetingViews = createMeetingViews(ctx, meetings, {
+    switchable: () => !core.active,
+    switchToCall: () => void guarded(switchToCall)(),
+    sitIn: () => void guarded(sitIn)(),
+    offer(sessionID) {
+      const { recording, calling } = meetings.hex()
+      if (!recording || calling || !settings.get().offerMeeting || recording.id === dismissedRecording.Get())
+        return undefined
+      // Only where there is neither a call nor a meeting, above a conversation of this computer.
+      if (!sessionID || Sessions.Routed()?.serverId !== LOCAL || core.active || state().phase === "error")
+        return undefined
+      return meetings.live() ? undefined : recording
+    },
+    dismissOffer: (id) => dismissedRecording.Set(id),
+    // Before Hex records: it would hear what is being read as the other side.
+    quiet: () => player.stop(),
+    goTo: (sessionID) => void Tabs.Open({ server: LOCAL, sessionId: sessionID, focus: true }),
+    complain,
+  })
+  stopWatching.push(
+    meetings.onChange(changed),
+    // A meeting begun from another window: what this one is reading stops.
+    meetings.onChange(() => {
+      if (meetings.live()) player.stop()
+    }),
+  )
+  /** Sits in on a meeting in the conversation on screen, at once but for the first time ever. */
+  async function sitIn() {
+    const session = Sessions.Routed()
+    if (!session) return complain(I18n.T("meeting.needSession"))
+    if (session.serverId !== LOCAL) return complain(I18n.T("meeting.remote"))
+    if (meetings.live() || meetings.moving()) return complain(I18n.T("meeting.refused.meeting"))
+    // A call that was hung up and is only finishing a reading gives way, as a reading does.
+    if (core.active && core.state.hungUp) await core.stop()
+    if (core.active) return complain(I18n.T("meeting.refused.call"))
+    const go = () => meetingViews.start(session.id, session.directory)
+    if (explained.Get()) return go()
+    meetingViews.ask(session.id, session.directory, () => {
+      explained.Set(true)
+      void go()
+    })
+  }
+  // Every project this window shows is asked, so that a meeting left unfinished in any of them
+  // is told of at once: the server part for a project starts with its first question.
+  const asked = new Set<string>()
+  const survey = (again = false) => {
+    if (again) asked.clear()
+    const directories = [
+      Sessions.Routed()?.serverId === LOCAL ? Sessions.Routed()?.directory : undefined,
+      ...Tabs.List().map((tab) => (tab.server === LOCAL ? tab.directory : undefined)),
+    ]
+    for (const directory of directories) {
+      if (!directory || asked.has(directory)) continue
+      asked.add(directory)
+      // Where the server part cannot be had, asking again is for the next look.
+      void meetings.refresh(directory).catch(() => asked.delete(directory))
+    }
+  }
+  survey()
+  for (const signal of [Sessions.RoutedChanged, Sessions.Changed, Tabs.Changed]) {
+    const connection = signal.Connect(() => survey())
+    stopWatching.push(() => connection.Disconnect())
+  }
+  // What Hex records is looked at only while the window can be seen. It starts nothing.
+  let visible = true
+  const lookAtHex = () => {
+    const directory = here()?.directory ?? [...asked][0]
+    if (visible && directory) void meetings.look(directory)
+  }
+  const looking = setInterval(() => {
+    // With the offer turned off, only a call still wants to know whether Hex records.
+    if (settings.get().offerMeeting || core.active) lookAtHex()
+  }, LOOK_EVERY)
+  lookAtHex()
+  const visibility = App.VisibilityChanged.Connect((now) => {
+    visible = now
+    if (now) lookAtHex()
+  })
+  // Another window can turn an offer down.
+  const offOffer = dismissedRecording.Changed.Connect(() => changed())
+  stopWatching.push(
+    () => clearInterval(looking),
+    () => visibility.Disconnect(),
+    () => offOffer.Disconnect(),
+    core.onChange(() => {
+      if (state().phase === "connecting" && !meetings.hex().available) lookAtHex()
+    }),
+  )
+  // A server that was away may have restarted meanwhile.
+  const reconnected = Server.Connected.Connect(() => survey(true))
+  stopWatching.push(() => reconnected.Disconnect())
+
   const views = createViews(
     ctx,
     {
@@ -350,7 +553,11 @@ export default plugin.defineWindow((ctx) => {
         return !!session && session.serverId !== LOCAL
       },
       canCall,
+      meeting: (sessionID) => meetingButton(meetings.live(), sessionID, t),
       settings: settings.get,
+      // Without a meeting under way there is nothing to go over to: `/listen` is what begins one.
+      switchable: () => !!meetings.hex().recording && !!callSession(),
+      switched: () => switched !== undefined && switched === state().startedAt,
       talk: talking,
       polishedBy: () => polisher.Get(),
       setup: shownSetup,
@@ -363,6 +570,11 @@ export default plugin.defineWindow((ctx) => {
     {
       toggle: guarded(actions.toggle),
       hangUp: guarded(actions.hangUp),
+      switchToMeeting: () => void guarded(switchToMeeting)(),
+      endMeeting() {
+        const meeting = meetings.live()
+        if (meeting) meetingViews.end(meeting.sessionID)
+      },
       talkKey: actions.talkKey,
       toggleMute: guarded(actions.toggleMute),
       openTranscript: guarded(actions.openTranscript),
@@ -504,7 +716,17 @@ export default plugin.defineWindow((ctx) => {
     const able = canCall()
     // It names the call's session where that is not the composer's.
     const title = current.sessionID && sessionTitle(current.sessionID)
-    return [current.phase, current.sessionID, title, current.mode, able.ok || able.reason, I18n.Locale().id].join("\n")
+    const meeting = meetings.live()
+    const sitting = meeting ? [meeting.phase, meeting.sessionID, meeting.title] : []
+    return [
+      current.phase,
+      current.sessionID,
+      title,
+      current.mode,
+      able.ok || able.reason,
+      ...sitting,
+      I18n.Locale().id,
+    ].join("\n")
   }
   let look = lookOf()
   listeners.add(() => {
@@ -514,7 +736,16 @@ export default plugin.defineWindow((ctx) => {
     button.Withdraw()
     button = addButton()
   })
-  ctx.AddSlot({ id: "strip", at: "composer.before", render: (view, props) => views.strip(view, props) })
+  // One place for both: a call and a meeting are two states of one strip.
+  ctx.AddSlot({
+    id: "strip",
+    at: "composer.before",
+    render(view, props) {
+      return views.has() && !meetings.moving()
+        ? views.strip(view, props)
+        : meetingViews.strip(view, props.draft ? {} : { sessionId: props.sessionId })
+    },
+  })
   if (cannedVoices)
     task.spawn(async () => {
       await task.wait(2)
@@ -563,6 +794,15 @@ export default plugin.defineWindow((ctx) => {
       render: (view, props) => views.transcript(view, props),
     }),
 
+    ctx.AddCommand({
+      id: "listen",
+      title: I18n.T("meeting.command"),
+      keywords: "say so meeting listen sit in cues minutes hex",
+      section: "session",
+      slash: { name: "listen" },
+      requiresSession: true,
+      run: guarded(sitIn),
+    }),
     ctx.AddCommand({
       id: "toggle",
       title: desk.text("commandToggle"),
@@ -666,6 +906,8 @@ export default plugin.defineWindow((ctx) => {
   // call says so at once instead of leaving it to find out.
   ctx.Disposing.Connect(() => {
     for (const stop of stopWatching) stop()
+    meetingViews.dispose()
+    meetings.dispose()
     views.dispose()
     player.dispose()
     void core.dispose()

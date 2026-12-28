@@ -56,6 +56,17 @@ function trying() {
   return { ...h, preview: (voice: string) => h.player.preview(voice, "你好。", LOCATION) }
 }
 
+describe("during a meeting", () => {
+  test("nothing is read or tried, and the button says why", async () => {
+    const h = trying()
+    h.host.meeting = () => true
+    await h.toggle("m1")
+    await h.preview("mia")
+    expect(h.complaints).toEqual([MESSAGES.inMeeting, MESSAGES.inMeeting])
+    expect(h.calls.filter((call) => call.startsWith("rpc."))).toEqual([])
+  })
+})
+
 describe("trying a voice", () => {
   test("loads until it is heard, and is over when the server says so", async () => {
     const h = trying()

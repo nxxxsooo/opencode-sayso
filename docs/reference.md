@@ -13,7 +13,7 @@ Everything the [README](../README.md) leaves out: each option, engine and notice
 - **Approve by voice, on the local engine only.** A permission question names its session and is answered only by what
   you say after hearing it to the end: allow it this once, or reject it. Allowing something always stays on screen.
   With Grok the call only says who asks and for what kind of thing: you allow or reject it on screen.
-- **Only your voice, if you like.** Read a few lines in once, and on the local engine what is clearly someone else
+- **Only your voice, if you like.** Read a few lines in once, and what is clearly someone else
   is not sent. Off until you do; see [Only my voice](#only-my-voice).
 - **A few fixed phrases.** "Hang up", "stop", "mute" and "withdraw" act on the call when they are all you say.
 - **Hands-free audio.** Echo cancellation and noise suppression run locally. Other apps keep playing at their own volume.
@@ -214,6 +214,27 @@ The transcript is a panel you open from that menu or with `/voice-panel`; it nev
 - Closing the window, disabling the plugin or quitting the app ends the call.
 
 The interface follows the app's language: English, 简体中文, 繁體中文 and Deutsch.
+
+### Sitting in on a meeting
+
+`/listen` (desktop app, a session on this computer's own server, Hex with Meetings on) sits in on a meeting in the
+session on screen. Hex records and transcribes, short text cues come to the strip and the session, nothing is played,
+and you go on typing and working in the session as usual, with its tools and permissions as they are. The words go to
+the session's model. The first time on a computer a sheet explains this, with a sentence to say to the others; after
+that it starts at once.
+
+- A cue's request can run nothing. Only the turn that writes the minutes has the session's tools off, as it reads the
+  transcript; they are back when it ends, whether or not it succeeded; should restoring them fail, the strip says so and the meeting stays unfinished until they are. A message sent during it is held and runs
+  afterwards; until then it is not yet in the session, and it is lost if the app or the server is closed.
+- A recording Hex is already making is taken up. While Hex records and nothing here listens, the strip offers to sit in;
+  the cross turns that down for this recording. **Offer to sit in** under Settings > Say So > General turns the row off.
+  Looking at Hex starts neither Hex nor a recording.
+- Ending writes the minutes and stops the recording, also one that was taken up. Ended within 15 seconds and before any
+  cue, the start is taken back: no minutes, and a recording that was already under way goes on.
+- A button on the strip switches between a call and sitting in; during a call it is there only while Hex records a
+  meeting, as switching does not begin one: `/listen` does. To a meeting, what the call still holds is sent and the
+  call ends; reading stops, and an answer still being worked on goes on. To a call, the minutes are written first, then
+  the call connects, also when they could not be written. In a narrow window the call has this under its three dots.
 
 The aura is an image in terminals with the kitty graphics protocol (Ghostty, kitty) and in
 [herdr](https://github.com/herdrdev/herdr), and half-block characters everywhere else.
@@ -486,8 +507,8 @@ Conversation mode needs Grok.
 
 In the desktop app, under **Settings → Say So → General**, switch it on and read a short passage aloud once, with the
 microphone you call with. While you read, the card shows only the passage, the seconds left and the buttons. Whoever
-speaks Chinese gets a passage that mixes Chinese and English; otherwise it is English, or German. It works on the
-local engine only. The recording stops after 25 seconds and asks whether to keep it; nothing is saved until you say
+speaks Chinese gets a passage that mixes Chinese and English; otherwise it is English, or German. It works on
+both engines. The recording stops after 25 seconds and asks whether to keep it; nothing is saved until you say
 so, and leaving the page or starting a call discards it.
 
 The switch then turns the check off and on again, keeping your voice, and it takes effect in a call that is running.
@@ -536,7 +557,8 @@ covers testing a call without a microphone.
 - Each call writes a local log of transcripts and events to `~/.local/state/opencode-sayso/calls/`
   (`$XDG_STATE_HOME` if set), readable by you alone. Set `"log": false` to turn it off. Words left out as someone
   else's are in it too.
-- "Only my voice" compares on your computer and keeps no sound.
+- "Only my voice" compares on your computer and keeps no sound. On the Grok engine the sound of others still goes to
+  Grok to be taken down; what is held back is their words, from the session.
 
 ## Troubleshooting
 

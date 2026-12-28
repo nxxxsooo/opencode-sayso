@@ -396,6 +396,15 @@ export function createPage(ctx: WindowContext, source: PageViewSource) {
         }),
       ),
       ui.settingsRow(
+        { id: "offerMeeting", title: t("ui.offerMeeting"), description: t("ui.offerMeetingDetail") },
+        ui.switch({
+          key: "opencode-sayso-page-offer-meeting",
+          label: t("ui.offerMeeting"),
+          checked: current.offerMeeting,
+          onChange: view.Handler((event) => set({ offerMeeting: !!event.checked })),
+        }),
+      ),
+      ui.settingsRow(
         { id: "polish", title: t("ui.polish"), description: shown.polishDetail },
         ui.switch({
           key: "opencode-sayso-page-polish",
@@ -1199,6 +1208,7 @@ export function createPage(ctx: WindowContext, source: PageViewSource) {
           ["language", "ui.language"],
           ["pushToTalk", "ui.pushTitle"],
           ["autoGain", "ui.autoGain"],
+          ["offerMeeting", "ui.offerMeeting"],
           ["polish", "ui.polish"],
           ["mine", "page.mine"],
           ["engines", "page.engines"],

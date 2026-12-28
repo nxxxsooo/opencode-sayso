@@ -11,6 +11,7 @@ import {
   SpeechEntry,
   VoiceProblem,
 } from "./entries"
+import { Cue, HexMeeting, MeetingRefusal, MeetingSheet, MeetingState, MeetingWords } from "./meeting"
 
 /** Type-only stand-in for Rpc.define, so the terminal bundle does not pull in the schema runtime. */
 function define<const D extends Rpc.PortableDefinition>(definition: D): D {
@@ -483,7 +484,7 @@ export const SaySo = define({
         started: z.boolean(),
         reason: z.string().optional(),
         /** The reason by name, for an interface that says it in its own language. */
-        code: z.literal("readUnavailable").optional(),
+        code: z.enum(["readUnavailable", "inMeeting"]).optional(),
         readID: z.string().optional(),
         url: z.string().optional(),
         token: z.string().optional(),
@@ -506,8 +507,8 @@ export const SaySo = define({
       output: z.object({
         started: z.boolean(),
         reason: z.string().optional(),
-        /** "inCall": a call is on whose connection cannot say it. */
-        code: z.enum(["inCall", "readUnavailable"]).optional(),
+        /** "inCall": a call is on whose connection cannot say it. "inMeeting": nothing is read aloud then. */
+        code: z.enum(["inCall", "readUnavailable", "inMeeting"]).optional(),
         url: z.string().optional(),
         token: z.string().optional(),
       }),
@@ -570,8 +571,53 @@ export const SaySo = define({
       input: z.object({ callID: z.string(), action: z.enum(["send", "discard", "keep"]), id: z.string() }),
       output: z.object({ done: z.boolean() }),
     },
+    /** Meeting mode. What is under way here, also what a crash or a restart left unfinished. */
+    meetings: {
+      input: z.object({}),
+      output: z.object({ meetings: z.array(MeetingState) }),
+    },
+    /** What Hex is recording. It starts nothing, Hex included. */
+    meetingHex: {
+      input: z.object({}),
+      output: HexMeeting,
+    },
+    meetingSheet: {
+      input: z.object({ sessionID: z.string() }),
+      output: MeetingSheet,
+    },
+    meetingStart: {
+      input: z.object({
+        sessionID: z.string(),
+        words: MeetingWords.optional(),
+      }),
+      output: MeetingState,
+      errors: { refused: z.object({ why: MeetingRefusal }) },
+    },
+    /** `minutes: false` only gives the tools back. */
+    meetingEnd: {
+      input: z.object({ sessionID: z.string(), minutes: z.boolean() }),
+      output: z.object({ known: z.boolean() }),
+    },
+    meetingCue: {
+      input: z.object({ sessionID: z.string() }),
+      output: z.object({ cue: Cue.optional() }),
+    },
+    /** Cues again after the model failed, was changed, or a long quiet, on the meeting's model. */
+    meetingRetry: {
+      input: z.object({ sessionID: z.string() }),
+      output: z.object({}),
+    },
+    /** Records again after Hex stopped. */
+    meetingRecord: {
+      input: z.object({ sessionID: z.string() }),
+      output: z.object({}),
+      errors: { refused: z.object({ why: MeetingRefusal }) },
+    },
   },
   events: {
+    meeting: {
+      schema: MeetingState,
+    },
     state: {
       schema: z.object({
         callID: z.string(),

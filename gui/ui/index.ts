@@ -7,7 +7,7 @@ import ui from "@opencode/ui"
 import { replying } from "../call/core"
 import type { CallState, Setup, Stage } from "../call/core"
 import type { Settings, SettingsKey } from "../settings"
-import { BUDDY_BOX, BUDDY_H, BUDDY_W, FPS, buddy, poseOf } from "./buddy"
+import { FPS, buddy, poseOf } from "./buddy"
 import type { Look } from "./buddy"
 import {
   INTRO_MS,
@@ -24,7 +24,29 @@ import {
   stripView,
   transcriptItems,
 } from "./model"
-import type { CanCall, MoreItem, StripAction, StripView, Tone, TranscriptItem, Translate, VoiceCard } from "./model"
+import type {
+  ButtonView,
+  CanCall,
+  MoreItem,
+  StripAction,
+  StripView,
+  TranscriptItem,
+  Translate,
+  VoiceCard,
+} from "./model"
+import {
+  busyFigure,
+  buttonRow,
+  character,
+  errorFigure,
+  framed,
+  headRow,
+  messageText,
+  noteText,
+  press,
+  stripFrame,
+  textButton,
+} from "./strip"
 import { VOICE_POPOVER, createVoicePanel } from "./voicepanel"
 
 export interface ViewSource {
@@ -35,7 +57,13 @@ export interface ViewSource {
   /** The session on screen is on another server. */
   remote(): boolean
   canCall(): CanCall
+  /** What the composer's button does while a meeting is on. */
+  meeting(sessionID: string | undefined): ButtonView | undefined
   settings(): Settings
+  /** A meeting can be had in the call's place. */
+  switchable(): boolean
+  /** The call that is connecting took a meeting's place. */
+  switched(): boolean
   polishedBy(): string
   /** What the server says of the engines and the voice. */
   setup(): Setup | null
@@ -49,6 +77,10 @@ export interface ViewSource {
 export interface ViewActions {
   toggle(): void
   hangUp(): void
+  /** Ends the call and sits in on a meeting in its conversation. */
+  switchToMeeting(): void
+  /** Ends the meeting that is on, with its minutes. */
+  endMeeting(): void
   toggleMute(): void
   /** The space bar went down on the strip. */
   talkKey(): void
@@ -79,57 +111,7 @@ const FRAME_SECONDS = 1 / FPS
 /** Frames drawn with nothing rendering the strip before the meter stops. */
 const UNSEEN_FRAMES = 6
 
-/** The height of the strip's line where it has no buttons, which the character must not raise. */
-const METER_H = 20
-
-const INK: Record<Tone, SemanticToken> = {
-  neutral: "accent",
-  success: "status-success",
-  warning: "status-warning",
-  danger: "status-danger",
-}
-
-const press = (view: View, run: () => void) => view.Handler(() => run())
-
 const TALK = "opencode-sayso-talk"
-
-/** What the strip's icon buttons lie on at rest, which is nothing: hover, press and focus show them. */
-const GROUNDS: Partial<Record<"plain" | "muted" | "hangUp", Color>> = {}
-
-/** The strip's icon buttons: one frame and size for all of them. */
-function framed(
-  view: View,
-  key: string,
-  icon: IconName,
-  label: string,
-  run: () => void,
-  extra: Partial<UiFrameProps> & { kind?: keyof typeof GROUNDS; ink?: Color } = {},
-) {
-  const { kind = "plain", ink = "icon-base", ...more } = extra
-  const button = ui.frame(
-    {
-      key,
-      w: 32,
-      h: 32,
-      radius: 8,
-      center: true,
-      hover: "surface-hover",
-      press: "surface-press",
-      cursor: "pointer",
-      focusable: true,
-      role: "button",
-      label,
-      help: label,
-      helpSide: "top",
-      onPress: press(view, run),
-      ...more,
-    },
-    [ui.icon(icon, { size: 16, color: ink })],
-  )
-  // Drawn around the button, so that its hover is laid over the ground.
-  const ground = GROUNDS[kind]
-  return ground ? ui.box({ radius: 8, fill: ground }, [button]) : button
-}
 
 export function createViews(ctx: WindowContext, source: ViewSource, actions: ViewActions) {
   const I18n = ctx.GetService("I18n")
@@ -252,10 +234,10 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
   }
 
   /** The host's menu has the arrow keys and Escape, and gives the focus back to the button. */
-  function openMore(anchorKey: string) {
+  function openMore(anchorKey: string, meeting: boolean) {
     const again = toReadAgain()
     const direct = source.state().mode === "direct"
-    const items = moreMenu({ again: !!again, direct, start: source.canCall().ok }, t)
+    const items = moreMenu({ again: !!again, direct, start: source.canCall().ok, meeting }, t)
     task.spawn(async () => {
       const picked = (await Menu.OpenAsync({
         anchorKey,
@@ -265,7 +247,8 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         align: "end",
         minWidth: 210,
       })) as MoreItem | null | undefined
-      if (picked === "again" && again) actions.readAgain?.(again.sessionID, again.messageID)
+      if (picked === "meeting") actions.switchToMeeting()
+      else if (picked === "again" && again) actions.readAgain?.(again.sessionID, again.messageID)
       else if (picked === "voice") openVoices(anchorKey)
       else if (picked === "transcript") actions.openTranscript()
       else if (picked === "restart") actions.startFresh()
@@ -277,8 +260,10 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     const state = source.state()
     const elsewhere =
       state.mode !== "direct" && !!state.sessionID && !!props.sessionId && state.sessionID !== props.sessionId
-    const shown = buttonView(state, source.canCall(), t, elsewhere ? title() || t("ui.otherSession") : undefined)
-    const run = () => (shown.kind === "idle" ? actions.toggle() : actions.hangUp())
+    const meeting = source.meeting(props.sessionId)
+    const shown =
+      meeting ?? buttonView(state, source.canCall(), t, elsewhere ? title() || t("ui.otherSession") : undefined)
+    const run = () => (meeting ? actions.endMeeting() : shown.kind === "idle" ? actions.toggle() : actions.hangUp())
     return view.Memo(
       "opencode-sayso-button",
       `${changed.Version()}:${shown.kind}:${shown.label}:${props.sessionId}`,
@@ -330,26 +315,20 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
   }
 
   function indicator(shown: StripView, dark: boolean) {
-    // As wide in every state, so that the title does not move.
-    const box = (child: UiNode) => ui.box({ w: BUDDY_W, h: METER_H }, [child])
-    const icon = (child: UiNode) => box(ui.box({ pin: { left: 0, top: 0 }, w: 28, h: METER_H, center: true }, [child]))
     look = undefined
-    if (shown.indicator === "busy") return icon(ui.loader({}))
-    if (shown.indicator === "error") return icon(ui.icon("warning", { size: 16, color: "status-danger" }))
+    // A call that took a meeting's place keeps the character while it connects.
+    if (shown.indicator === "busy" && source.switched()) {
+      look = { pose: "work", muted: false, dark }
+      const shapes = picture(look)
+      drawn = JSON.stringify(shapes)
+      return character(shapes, shown.title)
+    }
+    if (shown.indicator === "busy") return busyFigure()
+    if (shown.indicator === "error") return errorFigure()
     look = { pose: poseOf(shown), muted: shown.muted, dark }
     const shapes = picture(look)
     drawn = JSON.stringify(shapes)
-    return box(
-      ui.canvas({
-        pin: { left: 0, top: (METER_H - BUDDY_H) / 2 },
-        w: BUDDY_W,
-        h: BUDDY_H,
-        viewBox: BUDDY_BOX,
-        role: "img",
-        label: levelLabel(shown),
-        shapes,
-      }),
-    )
+    return character(shapes, levelLabel(shown))
   }
 
   /** The app's danger variant leaves an icon button plain, so the tint is drawn around it. */
@@ -379,19 +358,14 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     arm()
   }
 
-  function control(view: View, shown: StripView, action: StripAction) {
+  function control(view: View, shown: StripView, action: StripAction, menued = false) {
     const text = (label: string, run: () => void, extra: Partial<UiButtonProps> = {}) =>
-      ui.button({
-        key: `opencode-sayso-${action}`,
-        text: label,
-        size: "small",
-        variant: "ghost",
-        onPress: press(view, kept(run)),
-        ...extra,
-      })
+      textButton(view, `opencode-sayso-${action}`, label, kept(run), extra)
     const icon = (name: IconName, label: string, run: () => void, extra?: Parameters<typeof framed>[5]) =>
       framed(view, `opencode-sayso-${action}`, name, label, extra?.menuTrigger ? run : kept(run), extra)
     switch (action) {
+      case "meeting":
+        return icon("listen", t("ui.toMeeting"), actions.switchToMeeting)
       case "goToCall":
         return text(t("ui.goToCall"), actions.goToCall, { variant: "neutral" })
       case "send": {
@@ -419,7 +393,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
           shown.muted ? { kind: "muted", ink: "status-warning" } : {},
         )
       case "more":
-        return icon("outline-dots", t("ui.more"), () => openMore("opencode-sayso-more"), { menuTrigger: true })
+        return icon("outline-dots", t("ui.more"), () => openMore("opencode-sayso-more", menued), { menuTrigger: true })
       case "transcript":
         return icon("speech-bubble", t("ui.openTranscript"), actions.openTranscript)
       case "settings":
@@ -441,14 +415,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
 
   /** The note beside the state; the one that names the engine and the voice opens the voices. */
   function detail(view: View, shown: StripView) {
-    const line = ui.text(shown.detail!, {
-      shrink: true,
-      minW: 0,
-      size: 12,
-      color: "text-weak",
-      truncate: true,
-      help: shown.voices ? undefined : (shown.help ?? shown.detail),
-    })
+    const line = noteText(shown.detail!, shown.voices ? undefined : (shown.help ?? shown.detail))
     if (!shown.voices) return line
     return ui.box(
       {
@@ -468,6 +435,18 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
       },
       [line],
     )
+  }
+
+  /**
+   * Whether the call has anything to show in the strip's place. What draws there reads this first,
+   * so that it is drawn again when the call changes.
+   */
+  function has() {
+    changed.Version()
+    const { phase, startedAt } = source.state()
+    const shown = phase !== "idle" && !(phase === "error" && dismissed === startedAt)
+    if (!shown) stripShown = false
+    return shown
   }
 
   function strip(view: View, props: { sessionId?: string; draft?: boolean }) {
@@ -502,48 +481,26 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
           offerEngine: (source.setup()?.engines.length ?? 0) > 1,
           canStop: !!actions.stopReading,
           talkKey: source.talk(),
+          switchable: source.switchable(),
           t,
         })
         stripShown = !!shown
         if (!shown) return null
         const lines = stripLines(shown, narrow)
         // A message to act on gets its own line, so the buttons never squeeze it.
-        const buttons = ui.row(
-          { gap: 6, align: "center", justify: "end", wrap: true },
-          lines.actions.map((action) => control(view, shown, action)),
-        )
+        const buttons = buttonRow(lines.actions.map((action) => control(view, shown, action, lines.menued)))
         const beside = !!shown.detail && !shown.important && !lines.above
-        const head = ui.row({ key: "opencode-sayso-head", w: "full", gap: 8, align: "center", justify: "end" }, [
+        const head = headRow(
           indicator(shown, view.dark),
-          ui.row({ grow: 1, shrink: true, minW: 0, gap: 6, align: "center", role: "status", label: shown.title }, [
-            // Beside a note it is the note that gives way, never the state.
-            ui.text(shown.title, {
-              ...(beside ? { noWrap: true } : { shrink: true, minW: 0, truncate: true }),
-              size: 13,
-              weight: "medium",
-              color: shown.tone === "danger" ? "status-danger" : "text-strong",
-            }),
-            beside ? detail(view, shown) : null,
-          ]),
+          { text: shown.title, tone: shown.tone },
+          beside ? detail(view, shown) : null,
           shown.important ? null : buttons,
-        ])
-        return ui.col(
-          {
-            key: "opencode-sayso-strip",
-            w: "full",
-            mb: 8,
-            px: 12,
-            py: 6,
-            gap: 6,
-            radius: 10,
-            // The input box's ground, border and shadow.
-            fill: view.dark ? "surface-1" : "bg-base",
-            border: shown.tone === "warning" || shown.tone === "danger" ? INK[shown.tone] : undefined,
-            shadow: "raised",
-            role: "region",
-            label: t("ui.name"),
-            ...(source.talk() ? { onPress: press(view, arm) } : {}),
-          },
+        )
+        return stripFrame(
+          view,
+          "opencode-sayso-strip",
+          shown.tone,
+          t("ui.name"),
           [
             source.talk()
               ? ui.surface({
@@ -568,11 +525,10 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
                 ])
               : null,
             head,
-            shown.important && shown.detail
-              ? ui.text(shown.detail, { w: "full", size: 12, lineHeight: 17, color: "text-base", wrap: true })
-              : null,
+            shown.important && shown.detail ? messageText(shown.detail) : null,
             shown.important ? buttons : null,
           ],
+          source.talk() ? { onPress: press(view, arm) } : {},
         )
       },
     )
@@ -773,6 +729,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
 
   return {
     button,
+    has,
     strip,
     arm,
     transcript,

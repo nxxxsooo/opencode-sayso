@@ -3406,12 +3406,58 @@ async function renamed() {
   return h
 }
 
+/** Something renames sessions here, as it does after an answer has ended. */
+async function renaming() {
+  const h = await renamed()
+  h.direct.event("session.renamed", { sessionID: "ses_c", title: "别的" })
+  h.session("ses_a").writes("🔊 测试都通过了。")
+  await flush()
+  return h
+}
+
 describe("a session renamed during the call", () => {
   test("is named as it is now called when its answer is read", async () => {
     const h = await renamed()
     h.session("ses_a").writes("🔊 测试都通过了。")
     await flush()
     expect(h.mouth.said).toEqual(["登录页改版：测试都通过了。"])
+  })
+
+  test("has its answer wait for the name that comes after it", async () => {
+    const h = await renaming()
+    expect(h.mouth.said).toEqual([])
+    h.titles.ses_a = "测试结果"
+    h.direct.event("session.renamed", { sessionID: "ses_a", title: "测试结果" })
+    await flush()
+    expect(h.mouth.said).toEqual(["测试结果：测试都通过了。"])
+    h.clock.advance(DIRECT.renaming)
+    await flush()
+    expect(h.mouth.said).toHaveLength(1)
+  })
+
+  test("has its answer read by the name it has when no new one comes", async () => {
+    const h = await renaming()
+    h.clock.advance(DIRECT.renaming - 1)
+    await flush()
+    expect(h.mouth.said).toEqual([])
+    h.clock.advance(1)
+    await flush()
+    expect(h.mouth.said).toEqual(["登录页改版：测试都通过了。"])
+  })
+
+  test("has its answer read at once when it comes on screen", async () => {
+    const h = await renaming()
+    h.direct.screen({ sessionID: "ses_a" })
+    await flush()
+    expect(h.mouth.said).toEqual(["测试都通过了。"])
+  })
+
+  test("holds up no answer of the session on screen", async () => {
+    const h = await renaming()
+    await working(h, "写一段说明。", "ses_b")
+    h.session("ses_b").writes("🔊 说明写好了。")
+    await flush()
+    expect(h.mouth.said).toEqual(["说明写好了。"])
   })
 
   test("is named as it is now called when its permission question is put", async () => {

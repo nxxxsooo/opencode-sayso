@@ -36,7 +36,7 @@ export type GrokEvent =
   /** The user's words so far, while they are still speaking. */
   | { kind: "user-partial"; itemID: string; text: string }
   | { kind: "user-transcript"; itemID: string; text: string; voice?: Judgement }
-  /** A stretch is in someone else's voice, known before its words are. Only the local voice reports this. */
+  /** A stretch is in someone else's voice, known before its words are. Told on this side, never by Grok. */
   | { kind: "user-other"; itemID: string }
   /** A sound too short to be a stretch of speech was a phrase that acts on the call. Only the local voice reports this. */
   | { kind: "user-phrase"; itemID: string; text: string; voice?: Judgement }

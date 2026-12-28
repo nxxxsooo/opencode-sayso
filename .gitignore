@@ -9,3 +9,7 @@ e2e-output/
 local/.venv/
 __pycache__/
 local/.venv.incomplete
+materials/
+deliverables/
+.local/
+.worktrees/

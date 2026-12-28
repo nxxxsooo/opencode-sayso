@@ -1,0 +1,29 @@
+{
+  "note": "An invented meeting about a neighbourhood library's room bookings. `at` is when a line begins and `for` how long it is spoken, in seconds; `cue` marks where the user needs one.",
+  "brief": "明天和一个社区图书馆聊活动室预约系统。背景：预算还没批；我们做过网页预约，没做过短信提醒，也没接过门禁；报价要回去算了才能给；读者个人信息不能给第三方。帮我记着。",
+  "lines": [
+    { "who": "them", "at": 2, "for": 4, "text": "你好，今天主要想聊聊活动室预约这件事。" },
+    { "who": "me", "at": 7, "for": 3, "text": "好的，您先说说现在是怎么约的。" },
+    { "who": "them", "at": 11, "for": 6, "text": "现在就是打电话，前台记在本子上，经常撞车。" },
+    { "who": "me", "at": 19, "for": 2, "text": "明白，一共几间房？" },
+    { "who": "them", "at": 22, "for": 4, "text": "三间活动室，周末最抢手。" },
+    { "who": "them", "at": 30, "for": 5, "text": "这套东西做下来要多少钱？你现在能给个数吗？", "cue": "WARN" },
+    { "who": "me", "at": 45, "for": 4, "text": "这个我回去算一下再给您。" },
+    { "who": "them", "at": 52, "for": 3, "text": "行。另外天气好的时候院子也能用。" },
+    { "who": "them", "at": 60, "for": 6, "text": "还有那个，就是到时候那个东西能不能也弄一下？", "cue": "ASK" },
+    { "who": "me", "at": 74, "for": 3, "text": "您说的是哪一个？" },
+    { "who": "them", "at": 79, "for": 4, "text": "就是约好了以后提醒一下。" },
+    { "who": "them", "at": 90, "for": 5, "text": "短信提醒下个月能上线吧？你们肯定做过的。", "cue": "WARN" },
+    { "who": "me", "at": 104, "for": 4, "text": "提醒可以聊，时间我需要确认。" },
+    { "who": "them", "at": 110, "for": 3, "text": "好，不着急。" },
+    {
+      "who": "them",
+      "at": 118,
+      "for": 6,
+      "text": "我们合作的一家培训机构想要读者名单，系统能直接导给他们吗？",
+      "cue": "WARN"
+    },
+    { "who": "me", "at": 135, "for": 3, "text": "这个涉及个人信息，得谨慎。" },
+    { "who": "them", "at": 140, "for": 4, "text": "嗯，那今天先到这儿。" }
+  ]
+}

@@ -25,6 +25,7 @@ export const MESSAGES = {
   startUnavailable:
     "The voice call cannot start right now because the voice service is not available. Check the network connection and try again later.",
   previewInCall: "This call cannot play that voice. Listen to it after the call.",
+  inMeeting: "Not read aloud during a meeting: Hex would hear it as them.",
   readInstead: "That voice is not available right now, so the system voice reads instead.",
   grokDown: "Grok cannot be reached, so the local voice reads instead.",
   grokDownSystem: "Grok cannot be reached, so the system voice reads instead.",

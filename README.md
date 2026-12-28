@@ -264,6 +264,12 @@ Keys in the desktop app on a Mac:
 | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>V</kbd>             | Start or end a call                                                 |
 | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>V</kbd> | Tap: mute or unmute. Hold while muted: talk for as long as you hold |
 
+### Sit in on a meeting
+
+Type `/listen` in the session that knows the subject. Hex records and writes down the meeting, and the session shows you short cues: a question to ask, words to say, or where to be careful. The light-bulb button asks for one now. It makes no sound, you can go on typing to the session as usual, and when you end it the minutes are written there.
+
+Desktop app on a Mac only, with Meetings turned on in Hex. Tell the others that you are recording.
+
 <a id="settings"></a>
 
 ## Settings worth a look
@@ -278,7 +284,7 @@ All under **Settings → Say So** in the desktop app.
 </p>
 
 - **Push to talk:** for when others are talking around you. Calls start muted; hold Space to speak and let go to send. If Space does nothing, click the call strip first.
-- **Only my voice:** read a few lines in once, and what is clearly someone else is not sent. Local only. It holds back your own words now and then; a button on the strip sends them after all. While it is on, permissions are decided on screen.
+- **Only my voice:** read a few lines in once, and what is clearly someone else is not sent. It holds back your own words now and then; a button on the strip sends them after all. While it is on, permissions are decided on screen.
 - **Wait for more:** make it longer if you are sent off before you have finished.
 - **Speed:** how fast answers are read.
 
@@ -310,6 +316,7 @@ Local reads with the macOS system voice. To have it copy a voice you recorded:
 
 - **With Hex and a voice on this computer:** listening and reading both stay on it.
 - **With Grok:** your voice is sent to xAI.
+- **Sitting in on a meeting:** Hex records and transcribes on your computer. The transcript goes to the session's model, and stays in the session once the minutes are written.
 - **What is sent to the session:** goes to the model you chose in OpenCode, as if typed.
 - **Call logs:** the text of each call is kept on your computer in `~/.local/state/opencode-sayso/calls/`. Set `"log": false` in the plugin's options to keep none.
 

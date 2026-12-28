@@ -97,6 +97,11 @@ export const DIRECT = {
   settling: 700,
   /** How long the server is asked whether a request still waits; unanswered, it is taken to. */
   lookup: 2_000,
+  /**
+   * An answer of a session that is not on screen waits this long for the session's new name, once
+   * sessions have been renamed during the call: what renames them does so after the answer.
+   */
+  renaming: 4_000,
 }
 
 /** What the interface that started the call has on screen. */
@@ -362,6 +367,10 @@ export class Direct implements Hearing {
   private checked: Reading | undefined
   private readonly tasks = new Map<string, Task>()
   private readonly sessions = new Map<string, Session>()
+  /** Sessions whose answers wait for their new name, and what ends the wait. */
+  private readonly naming = new Map<string, () => void>()
+  /** A session has been renamed during the call. */
+  private renames = false
   /** Messages he typed that no session has read yet. */
   private readonly typed = new Set<string>()
   /** What sessions did with messages whose IDs were not known yet. */
@@ -408,6 +417,7 @@ export class Direct implements Hearing {
     this.screens = [...this.screens.slice(-15), { at: this.clock.now(), screen }]
     this.disarm(screen)
     if (screen.sessionID && !screen.remote) void this.look(screen.sessionID)
+    if (screen.sessionID) this.nameKnown(screen.sessionID)
     if (nowhere(screen)) return
     // Words begun with no session on screen belong to the first one that is opened. A new
     // session's page may have had its agent or model changed since they began.
@@ -731,6 +741,7 @@ export class Direct implements Hearing {
     }
     this.stopPreview()
     for (const cancel of this.settling.values()) cancel()
+    for (const cancel of this.naming.values()) cancel()
     this.queue = []
     this.mouth?.hush()
   }
@@ -1486,6 +1497,30 @@ export class Direct implements Hearing {
     this.mouth?.hush()
   }
 
+  /** Its answers wait for the name it is about to get, so that they are not announced by the one before. */
+  private awaitName(sessionID: string) {
+    if (!this.renames || sessionID === this.current.sessionID || this.naming.has(sessionID)) return
+    this.naming.set(
+      sessionID,
+      this.clock.after(DIRECT.renaming, () => this.nameKnown(sessionID)),
+    )
+  }
+
+  private nameKnown(sessionID: string) {
+    this.naming.get(sessionID)?.()
+    if (this.naming.delete(sessionID)) this.pump()
+  }
+
+  /** On screen its name is not said, and a call that ends waits for none. */
+  private unnamed(item: Reading) {
+    return (
+      item.kind === "answer" &&
+      !this.winding &&
+      item.sessionID !== this.current.sessionID &&
+      this.naming.has(item.sessionID ?? "")
+    )
+  }
+
   private enqueue(item: Omit<Reading, "tries">) {
     if (this.winding) return
     this.queue.push({ ...item, tries: 0 })
@@ -1497,6 +1532,7 @@ export class Direct implements Hearing {
     if (this.winding) return
     const pieces = readable(text)
     const group = pieces.length > 1 ? `answer_${++this.grouped}` : undefined
+    if (pieces.length) this.awaitName(sessionID)
     this.queue.push(
       ...pieces.map((each, index): Reading => ({
         kind: "answer",
@@ -1526,7 +1562,8 @@ export class Direct implements Hearing {
     if (this.drafts.some(coming)) return
     // One permission request at a time: the next is asked when this one is settled.
     const index = this.queue.findIndex(
-      (item) => item.kind !== "question" || !this.asking || this.asking.requestID === item.requestID,
+      (item) =>
+        !this.unnamed(item) && (item.kind !== "question" || !this.asking || this.asking.requestID === item.requestID),
     )
     if (index < 0) return
     const next = this.queue[index]
@@ -1862,6 +1899,12 @@ export class Direct implements Hearing {
   event(type: string, data: Record<string, unknown>) {
     const sessionID = data.sessionID
     if (typeof sessionID !== "string" || this.closed || this.winding) return
+    if (type === "session.renamed" && typeof data.title === "string") {
+      const session = this.sessions.get(sessionID)
+      if (session) session.title = data.title
+      this.renames = true
+      return this.nameKnown(sessionID)
+    }
     // A session that has stopped working waits for no permission.
     if (/^session\.execution\.(succeeded|failed|interrupted)$/.test(type))
       for (const [requestID, asker] of this.requests) if (asker === sessionID) this.settled(requestID)

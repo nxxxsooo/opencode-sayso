@@ -30,7 +30,14 @@ export const grokCards = (chosen: string, t: Translate): VoiceCard[] =>
 
 export type ButtonKind = "idle" | "connecting" | "live" | "closing" | "unavailable"
 
-const buttonState = (kind: ButtonKind, label: string, help = label, disabled = false) => ({
+export interface ButtonView {
+  kind: ButtonKind
+  label: string
+  help: string
+  disabled: boolean
+}
+
+const buttonState = (kind: ButtonKind, label: string, help = label, disabled = false): ButtonView => ({
   kind,
   label,
   help,
@@ -82,6 +89,7 @@ export function activityText(label: string, t: Translate) {
 }
 
 export type StripAction =
+  | "meeting"
   | "keep"
   | "goToCall"
   | "send"
@@ -144,6 +152,8 @@ export interface StripInput {
   remote?: boolean
   /** Push to talk is on: the space bar talks. */
   talkKey?: boolean
+  /** A meeting can be sat in on in the call's place. */
+  switchable?: boolean
   t: Translate
 }
 
@@ -185,12 +195,15 @@ export function stripView(input: StripInput): StripView | null {
     })
   }
   if (state.phase === "closing") return view({ indicator: "busy", title: t("ui.ending"), detail: where, actions: go })
+  // The way to a meeting is first, so that no other button moves as it comes and goes, and it
+  // is left out while words are on their way, which then have its room.
+  const meeting: StripAction[] = input.switchable && !state.draft ? ["meeting"] : []
   if (state.hungUp)
     return view({
       indicator: "voice",
       title: t("ui.finishingReading"),
       detail: where ?? t("ui.finishingDetail"),
-      actions: [...go, "stop"],
+      actions: [...meeting, ...go, "stop"],
     })
   if (state.phase === "connecting") {
     const asking = state.asking
@@ -318,7 +331,7 @@ export function stripView(input: StripInput): StripView | null {
           .map((each) => (each.list !== "engines" ? fallbackText(each, t) : `${fallbackText(each, t)}: ${each.reason}`))
           .join("\n")
       : undefined,
-    actions,
+    actions: [...meeting, ...actions],
   })
 }
 
@@ -330,11 +343,15 @@ const WORD_ACTIONS = new Set<StripAction>(["keep", "send", "discard"])
  * line of their own with what is done with them, above the title's, which so stays where it is.
  */
 export function stripLines(shown: StripView, narrow: boolean) {
-  if (!narrow || !shown.words) return { words: [], actions: shown.actions }
+  // Where there is a "More" menu, a narrow window has the way to a meeting in there.
+  const menued = narrow && shown.actions.includes("more") && shown.actions.includes("meeting")
+  const all = menued ? shown.actions.filter((action) => action !== "meeting") : shown.actions
+  if (!narrow || !shown.words) return { words: [], actions: all, menued }
   return {
-    words: shown.actions.filter((action) => WORD_ACTIONS.has(action)),
-    actions: shown.actions.filter((action) => !WORD_ACTIONS.has(action)),
+    words: all.filter((action) => WORD_ACTIONS.has(action)),
+    actions: all.filter((action) => !WORD_ACTIONS.has(action)),
     above: shown.detail,
+    menued,
   }
 }
 
@@ -355,12 +372,13 @@ export function mineMenu(t: Translate) {
   return [item("again", "page.mine.again"), item("try", "page.mine.try"), item("remove", "page.remove")]
 }
 
-export type MoreItem = "again" | "voice" | "transcript" | "restart" | "settings"
+export type MoreItem = "meeting" | "again" | "voice" | "transcript" | "restart" | "settings"
 
 /** What the strip's "More" menu offers. */
-export function moreMenu(can: { again: boolean; direct: boolean; start: boolean }, t: Translate) {
+export function moreMenu(can: { again: boolean; direct: boolean; start: boolean; meeting?: boolean }, t: Translate) {
   const item = (id: MoreItem, key: string, icon: string, enabled = true) => ({ id, title: t(key), icon, enabled })
   return [
+    ...(can.meeting ? [item("meeting", "ui.toMeeting", "listen")] : []),
     ...(can.again ? [item("again", "ui.replay", "outline-rotate-clockwise")] : []),
     item("voice", "ui.voices", "outline-wave-audio"),
     item("transcript", "ui.menuTranscript", "speech-bubble"),

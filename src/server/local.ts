@@ -153,7 +153,7 @@ export async function firstSpeaker(speakers: Speaker[], signal: AbortSignal, unt
 }
 
 /** What it resolves to, or nothing when that takes longer than this. */
-function inTime<T>(promise: Promise<T>, milliseconds: number) {
+export function inTime<T>(promise: Promise<T>, milliseconds: number) {
   let timer: Timer | undefined
   const late = new Promise<undefined>((resolve) => (timer = setTimeout(resolve, milliseconds)))
   return Promise.race([promise, late]).finally(() => clearTimeout(timer))

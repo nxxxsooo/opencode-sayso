@@ -80,6 +80,7 @@ export class Player {
     await this.endReading()
     if (this.core.active) return this.inCall(sessionID, messageID, was === messageID)
     if (was === messageID) return
+    if (this.host.meeting?.()) return this.complain(this.host.text("inMeeting"))
     const current: NonNullable<Player["current"]> = { messageID, location, readID: newReadID() }
     this.current = current
     this.changed()
@@ -96,6 +97,7 @@ export class Player {
     const was = this.sample?.voice
     this.stop()
     if (was === voice) return
+    if (this.host.meeting?.()) return this.complain(this.host.text("inMeeting"))
     await this.endReading()
     const callID = this.core.active ? this.core.state.callID : undefined
     if (this.core.active && !callID) return this.complain(this.host.text("previewInCall"))

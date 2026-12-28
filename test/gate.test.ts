@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { loudness } from "../src/server/detector"
+import type { Judgement } from "../src/server/ears"
 import { gated, GATE } from "../src/server/gate"
 import type { GrokEvent, Upstream } from "../src/server/realtime"
 import { eventually } from "./support/grok"
@@ -14,7 +15,7 @@ function sound(ms: number, share: number) {
   return pcm
 }
 
-function gate(silence = 1_000) {
+function gate(silence = 1_000, judge?: (pcm: Uint8Array) => Promise<Judgement | undefined>) {
   const sent: Buffer[] = []
   const messages: Record<string, unknown>[] = []
   const events: GrokEvent[] = []
@@ -27,7 +28,7 @@ function gate(silence = 1_000) {
     close: () => {},
     listen: (handlers) => void (receive = handlers.event),
   }
-  const call = gated(up, { detector: loudness(), silence, over: 0.01 })
+  const call = gated(up, { detector: loudness(), silence, over: 0.01, judge })
   call.listen({ event: (event) => void events.push(event), closed: () => {} })
   /** As the helper gives it: 20 ms at a time. */
   const hear = (pcm: Buffer, own = false) => {
@@ -139,5 +140,59 @@ describe("what Grok is sent of the microphone", () => {
       `speech-stopped ${second}`,
       `user-transcript ${second}`,
     ])
+  })
+})
+
+/** Two seconds of speech, taken in by Grok as this item. */
+const say = (h: ReturnType<typeof gate>, item: string) => {
+  h.hear(sound(2_000, 0.1))
+  h.hear(sound(1_300, 0))
+  h.server({ kind: "committed", itemID: item })
+}
+
+describe("with only the user's voice taken", () => {
+  const other: Judgement = { score: 0.1, seconds: 2, other: true }
+  const mine: Judgement = { score: 0.7, seconds: 2, other: false }
+  test("someone else's stretch is told of before its words, which carry the judgement", async () => {
+    const h = gate(1_000, async () => other)
+    say(h, "item_a")
+    await eventually(() => h.kinds().includes("user-other"), "whose voice it was")
+    h.server({ kind: "user-transcript", itemID: "item_a", text: "那边上午。" })
+    await eventually(() => h.kinds().includes("user-transcript"), "the words")
+    const itemID = expect.stringMatching(/^turn_/)
+    expect(h.events.slice(-2)).toEqual([
+      { kind: "user-other", itemID },
+      { kind: "user-transcript", itemID, text: "那边上午。", voice: other },
+    ])
+  })
+
+  test("the user's own words go through, in the order they were said", async () => {
+    const answers = [Promise.withResolvers<Judgement>(), Promise.withResolvers<Judgement>()]
+    let asked = 0
+    const h = gate(1_000, () => answers[asked++].promise)
+    say(h, "item_a")
+    say(h, "item_b")
+    h.server({ kind: "user-transcript", itemID: "item_a", text: "一" })
+    h.server({ kind: "user-transcript", itemID: "item_b", text: "二" })
+    answers[1].resolve(mine)
+    await Bun.sleep(20)
+    expect(h.kinds()).not.toContain("user-transcript")
+    answers[0].resolve(mine)
+    const words = () => h.events.flatMap((event) => (event.kind === "user-transcript" ? [event.text] : []))
+    await eventually(() => words().length === 2, "the words")
+    expect(words()).toEqual(["一", "二"])
+    expect(h.kinds()).not.toContain("user-other")
+  })
+
+  test("words do not wait for a judgement that takes too long, nor are they taken back by it", async () => {
+    const late = Promise.withResolvers<Judgement>()
+    const h = gate(1_000, () => late.promise)
+    say(h, "item_a")
+    h.server({ kind: "user-transcript", itemID: "item_a", text: "好" })
+    await eventually(() => h.kinds().includes("user-transcript"), "the words")
+    expect(h.events.at(-1)).not.toHaveProperty("voice")
+    late.resolve(other)
+    await Bun.sleep(20)
+    expect(h.kinds()).not.toContain("user-other")
   })
 })

@@ -4,6 +4,7 @@ import { Plugin } from "@opencode/plugin"
 
 import { otherSource } from "../../gui/sources"
 import { Lists, chosen, filled, type Engine, type Filed, type SpeechEntry, choose as switchTo } from "../shared/entries"
+import type { MeetingRefusal } from "../shared/meeting"
 import { SaySo, type Fallback } from "../shared/rpc"
 import { findHelper } from "../tui/helper"
 import { connectionList, resolveAuth } from "./auth"
@@ -23,6 +24,7 @@ import { Line, heardOfLeft, type Left } from "./line"
 import { SECRET_INTEGRATION, loadLists, resetLists, saveLists } from "./lists"
 import { connectLocal, Deaf } from "./local"
 import { CallLog, securePastLogs, stateDirectory } from "./log"
+import { Refused, meetingOn, meetings } from "./meeting"
 import { factsOf, locate, models, sizeOf, type ModelProblem, sourceOf } from "./model"
 import { readOptions } from "./options"
 import { PHRASES_HEARD } from "./phrases"
@@ -157,6 +159,19 @@ function withReference(lists: Filed, value: SpeechEntry) {
   return { ...value, found: same?.found }
 }
 
+/** A reason a meeting could not be done, as the interface is told it. */
+const refusing = async <T, E>(
+  work: () => Promise<T>,
+  error: (name: "refused", message: string, data: { why: MeetingRefusal }) => E,
+) => {
+  try {
+    return await work()
+  } catch (cause) {
+    if (cause instanceof Refused) return error("refused", cause.message, { why: cause.why })
+    throw cause
+  }
+}
+
 /** RPC payloads must be JSON: drop keys whose value is undefined. */
 function defined<T extends Record<string, unknown>>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T
@@ -174,7 +189,13 @@ export default Plugin.define({
     /** Stops the local voice of a call that is still being set up. */
     let pending: AbortController | undefined
     let active: Call | undefined
-    const forgetCalls = callsIn(() => active !== undefined)
+    /** Calls still being set up: there is a call from the moment one is asked for. */
+    let connecting = 0
+    const claimCall = () => {
+      connecting++
+      return { [Symbol.dispose]: () => void connecting-- }
+    }
+    const forgetCalls = callsIn(() => connecting > 0 || active !== undefined)
     let attempts = 0
     /** The reading asked for last, and the one that was started: a stop names one of them. */
     let wanted: string | undefined
@@ -213,6 +234,13 @@ export default Plugin.define({
       busy: callOn(),
       reading: ears.holding(),
       chinese: await systemChinese(),
+    })
+    const meetingLog = options.log === false ? undefined : new CallLog("meeting")
+    const sitting = meetings({
+      ctx,
+      calling: callOn,
+      emit: (state) => void registration.events.emit("meeting", state),
+      log: (entry) => meetingLog?.write(entry),
     })
     const registration = await ctx.rpc.register(SaySo, {
       status: async (input) => {
@@ -474,7 +502,11 @@ export default Plugin.define({
 
       states: async () => ({ states: await statesOf(ctx, (await loadLists(ctx, options)).lists) }),
 
-      play: async (input) => playEntry(ctx, withReference((await loadLists(ctx, options)).lists, input.entry)),
+      play: async (input) => {
+        if (meetingOn())
+          return { ready: false, ms: 0, reason: "Not played during a meeting: Hex would hear it as them." }
+        return playEntry(ctx, withReference((await loadLists(ctx, options)).lists, input.entry))
+      },
 
       mine: async ({ action }) => {
         try {
@@ -493,8 +525,13 @@ export default Plugin.define({
 
       start: async (input, { signal, error }) => {
         if (problem) return error("rejected", problem, {})
+        await recovered
+        // Looked at and claimed in one go: a meeting asked for at the same moment finds one or the other.
+        if (meetingOn()) return error("rejected", "A meeting is being recorded. End it before starting a call.", {})
         const { sessionID } = input
         if (!sessionID && mode !== "direct") return error("rejected", "Open a session to start a voice call", {})
+        // oxlint-disable-next-line no-unused-vars -- held until the start is over, however it ends
+        using claim = claimCall()
         // The speaker model is loaded with the call, so that its first stretch does not wait.
         if (mode === "direct") void ears.ready().catch(() => undefined)
         stopReadings()
@@ -571,6 +608,15 @@ export default Plugin.define({
         const log = options.log === false ? undefined : new CallLog(callID)
         const trace = log && process.env.OPENCODE_SAYSO_TRACE ? log : undefined
         const tuning = new Tuning(input.settings)
+        let unjudged = false
+        /** Said once a call: what cannot be judged is let through. */
+        const judge = (pcm: Uint8Array) =>
+          ears.judge(pcm, (reason) => {
+            log?.write({ type: "error", message: reason })
+            if (unjudged) return
+            unjudged = true
+            void registration.events.emit("notice", { callID, message: `${UNJUDGED}: ${reason}` })
+          })
         const dial = async (engine: Cloud, key: string, voice: string, instructions: string, cancel: AbortSignal) => {
           // Without the detector Grok listens to everything and ends the turns itself.
           const detector =
@@ -610,6 +656,7 @@ export default Plugin.define({
                 detector,
                 silence,
                 over: levels(input.settings?.autoGain).own,
+                judge,
                 log: log && ((entry) => log.write(entry)),
               })
             : up
@@ -630,15 +677,6 @@ export default Plugin.define({
         }
         const heardAway = () =>
           current?.engine.kind === "local" && chosen(lists.recognition)?.kind === "grok" ? { toXai: true } : {}
-        let unjudged = false
-        /** Said once a call: what cannot be judged is let through. */
-        const judge = (pcm: Uint8Array) =>
-          ears.judge(pcm, (reason) => {
-            log?.write({ type: "error", message: reason })
-            if (unjudged) return
-            unjudged = true
-            void registration.events.emit("notice", { callID, message: `${UNJUDGED}: ${reason}` })
-          })
         const dialLocal = async (
           cancelled: AbortSignal,
           why: NonNullable<Upstream["told"]>[number] | undefined,
@@ -1322,6 +1360,7 @@ export default Plugin.define({
         const call = callID && active?.callID === callID ? active : undefined
         if (callID && !call?.replay) return { started: false }
         const read = await readingOf(ctx, sessionID, messageID)
+        if (meetingOn()) return { started: false, code: "inMeeting" as const }
         if (!read.length) return { started: false, reason: "There is nothing in it to read aloud." }
         // In a call it goes to the call's own voice.
         if (call) {
@@ -1350,6 +1389,7 @@ export default Plugin.define({
         const { lists } = await loadLists(ctx, options)
         const entry = lists.speech.find((each) => each.id === voice)
         if (!entry || asked !== readID) return { started: false }
+        if (meetingOn()) return { started: false, code: "inMeeting" as const }
         const call = callID && active?.callID === callID ? active : undefined
         if (call) {
           // A voice added since the call began is not yet one of its own.
@@ -1414,13 +1454,46 @@ export default Plugin.define({
         if (!active?.act || active.callID !== input.callID) return { done: false }
         return { done: active.act(input.action, input.id) !== false }
       },
+
+      // A window is told of what was left unfinished with its first question.
+      meetings: async () => {
+        await recovered
+        return { meetings: sitting.states() }
+      },
+      meetingHex: () => sitting.hex(),
+      meetingSheet: ({ sessionID }) => sitting.sheet(sessionID),
+      meetingStart: (input, { error }) =>
+        refusing(async () => {
+          await recovered
+          // Before Hex records: what is being read would be taken down as the other side.
+          wanted = asked = undefined
+          reader.stop()
+          return sitting.start(input)
+        }, error),
+      meetingEnd: async ({ sessionID, minutes }) => ({ known: await sitting.end(sessionID, minutes) }),
+      meetingCue: async ({ sessionID }) => defined({ cue: await sitting.cue(sessionID) }),
+      meetingRetry: async ({ sessionID }) => {
+        await sitting.retry(sessionID)
+        return {}
+      },
+      meetingRecord: (input, { error }) =>
+        refusing(async () => {
+          await sitting.record(input.sessionID)
+          return {}
+        }, error),
     })
+    // Meetings a crash or a restart left are taken up once the interface can be told of them. Nothing
+    // new is started until they are.
+    const recovered = sitting
+      .recover()
+      .catch((cause: unknown) => meetingLog?.write({ type: "error", message: String(cause) }))
 
     return async () => {
       clearInterval(reaper)
       reader.close()
       forgetCalls()
       ears.close()
+      sitting.close()
       pending?.abort()
       active?.end("The plugin reloaded", false, "reloaded")
       await expanding.dispose()

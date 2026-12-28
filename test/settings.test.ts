@@ -49,6 +49,7 @@ describe("settings", () => {
       hold: 1,
       autoGain: false,
       pushToTalk: false,
+      offerMeeting: true,
     })
     expect(parseSettings({ autoGain: true }).autoGain).toBe(true)
     expect([0.1, 9, 1.2000000000000002].map((hold) => parseSettings({ hold }).hold)).toEqual([0.5, 3, 1.2])
@@ -64,6 +65,7 @@ describe("settings", () => {
       hold: 1,
       autoGain: false,
       pushToTalk: false,
+      offerMeeting: true,
     })
     expect(parseSettings({ speed: 0.1 }).speed).toBe(0.7)
     expect(parseSettings({ speed: 9 }).speed).toBe(1.5)
@@ -86,6 +88,7 @@ describe("settings", () => {
       hold: 2,
       autoGain: true,
       pushToTalk: true,
+      offerMeeting: false,
     } as const
     settingsStore(value).set(kept)
     expect(settingsStore(value).get()).toEqual(kept)
@@ -191,7 +194,7 @@ describe("the engines", () => {
     expect(callPatch({ ...DEFAULTS, engine: "local" }, ["engine", "speed"])).toEqual({ speed: 1 })
     // The microphone and the levels that go with it are set as a call starts.
     expect(callPatch({ ...DEFAULTS, autoGain: true }, ["autoGain"])).toEqual({})
-    expect(callPatch({ ...DEFAULTS, pushToTalk: true }, ["pushToTalk"])).toEqual({})
+    expect(callPatch({ ...DEFAULTS, pushToTalk: true, offerMeeting: false }, ["pushToTalk"])).toEqual({})
   })
 
   test("say why one stood in for another, in a few words", () => {

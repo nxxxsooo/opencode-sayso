@@ -17,6 +17,8 @@ export interface Settings {
   autoGain: boolean
   /** Calls start muted, and the key or the space bar opens the microphone. */
   pushToTalk: boolean
+  /** While Hex records a meeting, offer to sit in on it. */
+  offerMeeting: boolean
 }
 
 export type SettingsKey = keyof Settings
@@ -29,6 +31,7 @@ export const DEFAULTS: Readonly<Settings> = {
   hold: 1,
   autoGain: false,
   pushToTalk: false,
+  offerMeeting: true,
 }
 
 /** The engine chosen over the list's order, when there still is one by that id. */
@@ -87,7 +90,7 @@ export function clampSpeed(speed: number) {
 /** Settings from anything: what is missing or wrong takes its default. */
 export function parseSettings(value: unknown): Settings {
   const given = (value && typeof value === "object" ? value : {}) as Partial<Record<SettingsKey, unknown>>
-  const { speed, language, polish, engine, hold, autoGain, pushToTalk } = given
+  const { speed, language, polish, engine, hold, autoGain, pushToTalk, offerMeeting } = given
   return {
     speed: typeof speed === "number" && Number.isFinite(speed) ? clampSpeed(speed) : DEFAULTS.speed,
     language: LANGUAGES.some(([code]) => code === language) ? (language as string) : DEFAULTS.language,
@@ -96,6 +99,7 @@ export function parseSettings(value: unknown): Settings {
     hold: typeof hold === "number" && Number.isFinite(hold) ? clampHold(hold) : DEFAULTS.hold,
     autoGain: typeof autoGain === "boolean" ? autoGain : DEFAULTS.autoGain,
     pushToTalk: typeof pushToTalk === "boolean" ? pushToTalk : DEFAULTS.pushToTalk,
+    offerMeeting: typeof offerMeeting === "boolean" ? offerMeeting : DEFAULTS.offerMeeting,
   }
 }
 
@@ -119,7 +123,7 @@ export const RESTARTS: readonly SettingsKey[] = ["engine"]
 const NEXT_CALL = new Set<SettingsKey>(["autoGain"])
 
 /** Those the window acts on itself: the call is told nothing of them. */
-const WINDOW_ONLY = new Set<SettingsKey>(["pushToTalk"])
+const WINDOW_ONLY = new Set<SettingsKey>(["pushToTalk", "offerMeeting"])
 
 /** The changed ones of those, for a call that is running. */
 export const callPatch = (next: Settings, keys: readonly SettingsKey[]): Partial<CallSettings> =>
