@@ -1,6 +1,9 @@
 # Started by hand with an existing tag. It builds the audio helper for every platform and lays
 # the npm packages out; only with `publish` ticked does it put them on npm, helpers first. What
 # is on npm in that version already is left alone, so a run that failed part-way can be repeated.
+#
+# Where GitHub has no Mac to give, the packages can be laid out on a maintainer's Mac instead: attach
+# them as packages.tgz to the tag's draft release and start this with the file's SHA-256.
 name: Release
 
 on:
@@ -13,12 +16,16 @@ on:
         description: Publish to npm (otherwise the packages are only built and kept as an artifact)
         type: boolean
         default: false
+      packages:
+        description: SHA-256 of a packages.tgz attached to the tag's draft release, to publish instead of building
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   helper:
+    if: ${{ !inputs.packages }}
     uses: ./.github/workflows/build-helper.yml
     with:
       ref: ${{ inputs.tag }}
@@ -58,9 +65,34 @@ jobs:
           path: packages.tgz
           if-no-files-found: error
 
+  prepared:
+    if: inputs.packages
+    runs-on: ubuntu-latest
+    permissions:
+      # A draft release can be read only by who may write it.
+      contents: write
+    steps:
+      - name: Take the packages from the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SHA256: ${{ inputs.packages }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern packages.tgz
+          echo "$SHA256  packages.tgz" | sha256sum --check --strict
+          tar -xzf packages.tgz
+          for manifest in npm/*/package.json; do
+            test "$TAG" = "v$(node -p "require('./$manifest').version")"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packages.tgz
+          if-no-files-found: error
+
   publish:
-    if: inputs.publish
-    needs: package
+    if: ${{ !cancelled() && inputs.publish && (needs.package.result == 'success' || needs.prepared.result == 'success') }}
+    needs: [package, prepared]
     runs-on: ubuntu-latest
     environment: npm
     permissions:
