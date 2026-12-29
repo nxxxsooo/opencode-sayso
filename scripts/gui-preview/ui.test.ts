@@ -70,7 +70,7 @@ const places = (text: string) => [...text.matchAll(/\{\{(\w+)\}\}/g)].map((match
 const hearing = () => strip({ draft: { id: "d", state: "speaking", text: "run the tests" } })!
 
 describe("the user's words in a narrow window", () => {
-  test("take a line of their own with what is done with them, so the title's line stays as it was", () => {
+  test("take a line of their own with what is done with them, where a title is written below", () => {
     const listening = strip()!
     const lines = stripLines(hearing(), true)
     expect(lines.above).toBe("run the tests")
@@ -231,22 +231,20 @@ const tall = (d: string) => {
   return Math.max(...ys) - Math.min(...ys)
 }
 
-/** The bars beside the character, which are the last shapes while it listens. */
-const voice = (level: number, frame = 0) => buddy(look("listen"), level, frame).slice(-4)
-/** Its mouth, while it reads. */
-const mouth = (level: number) => buddy(look("read"), level, 0).slice(-5)
+/** The height of each bar of its mouth, while it reads. */
+const mouth = (level: number) =>
+  buddy(look("read"), level, 0)
+    .slice(-5)
+    .map((shape) => tall(shape.d))
 
 test("the level is still in silence and rises with what is heard or read", () => {
   expect(smooth(0, 0.8)).toBe(0.8)
   expect(smooth(0.8, 0)).toBeLessThan(0.8)
   expect(smooth(0.005, 0)).toBe(0)
-  for (const bars of [voice, mouth]) {
-    const heights = (level: number) => bars(level).map((shape) => tall(shape.d))
-    expect(Math.max(...heights(1))).toBeGreaterThan(Math.max(...heights(0.1)))
-    expect(Math.max(...heights(5))).toBe(Math.max(...heights(1)))
-    expect(Math.max(...heights(1))).toBeLessThanOrEqual(16)
-    expect(new Set(heights(0)).size).toBe(1)
-  }
+  expect(Math.max(...mouth(1))).toBeGreaterThan(Math.max(...mouth(0.1)))
+  expect(Math.max(...mouth(5))).toBe(Math.max(...mouth(1)))
+  expect(Math.max(...mouth(1))).toBeLessThanOrEqual(16)
+  expect(new Set(mouth(0)).size).toBe(1)
 })
 
 test("in silence nothing but a blink or a look around changes the picture", () => {
@@ -264,8 +262,8 @@ test("what it does is told by its shape, not by colour alone", () => {
   const shape = (pose: Look["pose"], muted = false) => buddy(look(pose, { muted }), 0, 0).map((each) => each.d)
   const all = [shape("listen"), shape("read"), shape("rest"), shape("rest", true)]
   expect(new Set(all.map((each) => each.join())).size).toBe(all.length)
-  expect(buddy(look("listen", { dark: false }), 0, 0).at(-1)?.fill).toBe("#14103a")
-  expect(voice(0).at(-1)?.fill).toBe("#c9f13d")
+  expect(buddy(look("listen", { dark: false }), 0, 0).at(-1)?.fill).toBe("#4a1fd6")
+  expect(buddy(look("listen"), 0, 0).at(-1)?.fill).toBe("#c9f13d")
 })
 
 const pose = (patch: Partial<CallState> = {}, stage: Stage = "listening") => poseOf(strip(patch, stage)!)

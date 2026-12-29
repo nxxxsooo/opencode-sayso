@@ -1,8 +1,8 @@
 {
   "name": "opencode-sayso",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "Two-way voice calls inside OpenCode desktop and terminal: local speech-to-text and read-aloud on Apple Silicon, or Grok.",
+  "description": "Voice calls for OpenCode: say what you want done, it does the work, and the result is read back to you. Listening and reading can both stay on your Mac.",
   "keywords": [
     "apple-silicon",
     "coding-agent",

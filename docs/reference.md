@@ -163,10 +163,16 @@ message sent to your session and every passage read to you. It does not open by 
 ### In the desktop app
 
 Press the waveform button in the composer's toolbar, run `/voice`, or press <kbd>⌘</kbd><kbd>⌥</kbd><kbd>V</kbd>
-(<kbd>ctrl</kbd>+<kbd>alt</kbd>+<kbd>V</kbd> elsewhere). A strip above the composer shows the call's stage, your
-microphone's level, what you are saying, what the session is doing, and the engine and voice in use. Its buttons are
-icons: three dots, the microphone (mute) and a red hang up, with a stop left of the microphone while something is being
-read. The three dots open a menu with Read again, the voice panel, the transcript and the settings. While a message waits the strip has Send now and Discard.
+(<kbd>ctrl</kbd>+<kbd>alt</kbd>+<kbd>V</kbd> elsewhere). A strip above the composer shows two characters talking to each
+other: the assistant in orange and, facing it, you, in indigo (lime on a dark theme). Whoever speaks moves their mouth
+with their own level, the assistant's looks about while the session works, and yours closes its eyes while you are
+muted. Beside them is the text of the moment: what you are saying (the newest words stay in sight), the passage being read,
+what the session is doing.
+A state is written out only where the characters and buttons cannot tell it (connecting, a permission to answer, words held back, an
+error and the like); otherwise it is the characters' tooltip. The buttons are icons: three dots, the microphone (mute)
+and a red hang up, with a stop left of the microphone while something is being read. The three dots open a menu with
+Read again, the voice panel, the transcript and the settings. While your words are on their way the strip has a raised
+button that sends them now, with the seconds left on it where they are known, and one that discards them.
 The transcript is a panel you open from that menu or with `/voice-panel`; it never opens by itself.
 
 | Command          | Key                                              | What it does                             |
@@ -181,7 +187,9 @@ The transcript is a panel you open from that menu or with `/voice-panel`; it nev
 
 - **Play any answer** (desktop app). Every answer has a play button at the right end of the row under it, and the same
   in the message's menu, with a call on or without. (The app gives plugins no place in that row: the button is drawn
-  onto it on OpenCode 2.6.7, and stands just under it on other versions.) It reads the answer's prose, and tables row by row, and skips code, diagrams, link addresses, paths and tool output; a paragraph marked 🔊 is read
+  onto it by spacing measured on OpenCode 2.6.7 and 2.7.0; a newer version gets the last of these, an older one has
+  the button just under the row.) Where tool calls part an answer into passages, the button opens a menu: Play all, or
+  one passage, named by its first words. In the menu of one step of an answer, Play reads that step's passage. It reads the answer's prose, and tables row by row, and skips code, diagrams, link addresses, paths and tool output; a paragraph marked 🔊 is read
   once. With no call it is read by the engine a call would be on, without a microphone or recognition. With Grok that is the
   voice chosen on its card at the speed set, over xAI's text-to-speech (US$15 per million characters, so about two cents
   for a long answer); where Grok cannot be reached the local or system voice reads, and you are told. With the local
@@ -296,7 +304,7 @@ In the desktop app, **Settings → Say So** (or "All settings" in the voice pane
 remove entries, choose the recognizer and the voice, and switch off and reorder the engines. In a form, "Test" tries
 an entry without making a sound and "Play" says a sentence on this computer's speaker.
 
-The **voice panel** opens from the engine and voice named on the strip, or from its "…" menu: the speed, the voices of
+The **voice panel** opens from the strip's "…" menu: the speed, the voices of
 the engine in use as cards, and the way to all settings. A card chooses its voice; its play button says one sentence in
 it without choosing it (not for Grok's, which would cost quota). A choice applies from the next sentence, during a call
 too. In a call that is on Grok, a voice of this computer cannot be tried.

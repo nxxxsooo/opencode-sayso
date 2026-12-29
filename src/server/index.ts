@@ -41,7 +41,7 @@ import {
   redact,
   type Upstream,
 } from "./realtime"
-import { passageOf, readingOf } from "./replay"
+import { passageOf, passagesOf, readingOf } from "./replay"
 import { systemChinese } from "./system"
 import { systemSpeaker } from "./system-voice"
 import { detectorState, playEntry, statesOf, testEntry } from "./trial"
@@ -1004,12 +1004,14 @@ export default Plugin.define({
         return { started: true }
       },
 
-      read: async ({ callID, sessionID, messageID, readID, speed, engine }) => {
+      passages: ({ sessionID, messageID }) => passagesOf(ctx, sessionID, messageID),
+
+      read: async ({ callID, sessionID, messageID, passage, readID, speed, engine }) => {
         // The reading asked for last is the one wanted, however long an earlier one is looked for.
         wanted = readID
         const call = callID && active?.callID === callID ? active : undefined
         if (callID && !call?.replay) return { started: false }
-        const read = await readingOf(ctx, sessionID, messageID)
+        const read = await readingOf(ctx, sessionID, messageID, passage)
         if (meetingOn()) return { started: false, code: "inMeeting" as const }
         if (!read.length) return { started: false, reason: "There is nothing in it to read aloud." }
         // In a call it goes to the call's own voice.

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0
+
+- The desktop call strip shows two characters talking to each other: the assistant in orange and, facing it, you, in
+  indigo (lime on a dark theme). Whoever speaks moves their mouth, and muting closes your character's eyes. The waves
+  are gone, and so are the words the characters already show, such as "You can speak now" and "Muted", and the names
+  of the engine and the voice: the voices are under the three dots. What is no longer written is the characters'
+  tooltip.
+- While an answer is read, the desktop strip shows the passage. What you are saying keeps its newest words in sight.
+- **Send now** and **Discard** on the desktop strip are icon buttons. The send button counts down the seconds until
+  the words go by themselves.
+- The play button of an answer that used tools offers **Play all** or any one passage between two tool calls, by its
+  first words. In the menu of one step of an answer, Play reads that step's passage.
+- In light themes your colour in the terminal is the same indigo.
+- Fixed: the play button stood under the row of the copy button on OpenCode 2.7.0. On a version newer than the last
+  one measured it now keeps that one's spacing.
+- Fixed: reading an answer no longer runs on into the answer that follows a shell command.
+
 ## 0.3.0
 
 - **Removed: the `duck` option**, which turned other apps' sound down during a call in the terminal. On a Mac it also

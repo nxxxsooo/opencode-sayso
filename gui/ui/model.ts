@@ -2,7 +2,7 @@
  * What each view shows for a call state, as plain data: no host nodes, so it can be tested
  * outside the app.
  */
-import { audible, connecting, onLocal, queuedTasks } from "../call/core"
+import { OPEN_WITHIN, audible, connecting, onLocal, queuedTasks } from "../call/core"
 import type { CallState, Entry, Stage, TaskStatus } from "../call/core"
 import { fallbackText } from "../settings"
 import { VOICES, voiceName } from "../voices"
@@ -101,15 +101,23 @@ export interface StripView {
   tone: Tone
   indicator: Indicator
   title: string
+  /** The desktop's characters tell the title: it is not written out. */
+  quiet?: boolean
   detail?: string
   help?: string
-  /** The detail names the engine and the voice, and opens the voices. */
+  /** The detail names the engine and the voice. */
   voices?: boolean
+  /** The user's words are on their way: they go at `until`, or as soon as they can. */
+  sending?: { until?: number }
   /** The detail is what the user said. */
   words?: boolean
   /** A message the user has to act on: it may wrap. */
   important: boolean
   muted: boolean
+  /** The user is speaking. */
+  talking: boolean
+  /** The session is at work. */
+  working: boolean
   actions: StripAction[]
 }
 
@@ -145,6 +153,8 @@ export interface StripInput {
   talkKey?: boolean
   /** A meeting can be sat in on in the call's place. */
   switchable?: boolean
+  /** The desktop's two characters show who speaks, so no words are spent on that. */
+  characters?: boolean
   t: Translate
 }
 
@@ -160,6 +170,8 @@ export function stripView(input: StripInput): StripView | null {
     indicator: "flat",
     important: false,
     muted: state.muted,
+    talking: !state.muted && state.draft?.state === "speaking",
+    working: !!state.mainActivity,
     actions: [],
     ...part,
   })
@@ -253,6 +265,9 @@ export function stripView(input: StripInput): StripView | null {
       tone: draft.state === "muted" ? "warning" : "success",
       indicator: draft.state === "muted" ? "flat" : "mic",
       title: t(draft.state === "muted" ? "ui.heldMuted" : draft.state === "holding" ? "ui.holding" : "ui.hearing"),
+      // While they wait to go, the desktop's send button says so, where there are words to send.
+      quiet: input.characters && (draft.state === "speaking" || (draft.state === "holding" && !!draft.text)),
+      ...(input.characters && draft.state === "holding" ? { sending: { until: draft.until } } : {}),
       detail: draft.text || undefined,
       words: !!draft.text,
       actions: draft.text ? ["send", "discard", ...actions] : actions,
@@ -272,6 +287,11 @@ export function stripView(input: StripInput): StripView | null {
       : speaking
         ? t("ui.reading", { voice: readerName(state) })
         : t("ui.listening")
+  // The passage that is sounding, as far as the transcript has it.
+  const read =
+    input.characters && speaking
+      ? state.entries.slice(-OPEN_WITHIN).findLast((entry) => entry.kind === "assistant" && !entry.final)
+      : undefined
   let detail: string | undefined
   let voices = false
   // Words never go to a session that is not on screen without saying which.
@@ -285,8 +305,15 @@ export function stripView(input: StripInput): StripView | null {
   else if (state.missed) detail = t("ui.missed")
   else if (state.note) detail = fallbackText(state.note, t)
   else if (state.using?.loading) detail = t("ui.voiceLoading", { voice: state.using.loading })
-  else if (state.mainActivity) detail = t("ui.opencode", { activity: activityText(state.mainActivity, t) })
-  else if (state.muted && !waiting) detail = t("ui.mutedDirect", { voice: readerName(state) })
+  else if (read?.kind === "assistant") detail = read.text.replace(/\s+/g, " ")
+  else if (state.mainActivity) {
+    const activity = activityText(state.mainActivity, t)
+    // Beside the desktop's characters, the orange one already says who is at work.
+    detail = input.characters ? activity.charAt(0).toUpperCase() + activity.slice(1) : t("ui.opencode", { activity })
+  } else if (input.characters) {
+    // A local voice would suggest that speech stays here.
+    if (!state.muted && !speaking && state.using?.toXai) detail = t("ui.toXai")
+  } else if (state.muted && !waiting) detail = t("ui.mutedDirect", { voice: readerName(state) })
   else if (speaking) detail = t("ui.speakingDetail")
   else if (!waiting) {
     voices = !!state.using && input.now - state.liveAt >= INTRO_MS
@@ -302,6 +329,7 @@ export function stripView(input: StripInput): StripView | null {
     tone: state.muted ? "warning" : speaking ? "neutral" : "success",
     indicator: speaking ? "voice" : state.muted ? "flat" : state.mainActivity ? "work" : "mic",
     title,
+    quiet: input.characters && !waiting,
     detail,
     ...(voices ? { voices } : {}),
     // A whole sentence, which is not to be cut off.
@@ -321,20 +349,49 @@ export function stripView(input: StripInput): StripView | null {
 const WORD_ACTIONS = new Set<StripAction>(["keep", "send", "discard"])
 
 /**
- * A narrow window has no room for the user's words between the title and the buttons. They take a
- * line of their own with what is done with them, above the title's, which so stays where it is.
+ * A narrow window has no room for the user's words between the characters and the buttons. They
+ * take a line of their own above. What is done with them joins the other buttons, unless a title
+ * is written there, which needs that room.
  */
 export function stripLines(shown: StripView, narrow: boolean) {
   // Where there is a "More" menu, a narrow window has the way to a meeting in there.
   const menued = narrow && shown.actions.includes("more") && shown.actions.includes("meeting")
   const all = menued ? shown.actions.filter((action) => action !== "meeting") : shown.actions
   if (!narrow || !shown.words) return { words: [], actions: all, menued }
+  const words = shown.quiet ? [] : all.filter((action) => WORD_ACTIONS.has(action))
   return {
-    words: all.filter((action) => WORD_ACTIONS.has(action)),
-    actions: all.filter((action) => !WORD_ACTIONS.has(action)),
+    words,
+    actions: all.filter((action) => !words.includes(action)),
     above: shown.detail,
     menued,
   }
+}
+
+/** A character as wide as two: Chinese and Japanese writing and its punctuation. */
+const WIDE = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uff60]/
+/** Half a tooltip line in wide characters, which fits the narrowest window. */
+const TIP_COLUMNS = 56
+
+/**
+ * A long text as the lines of a tooltip: the host breaks a tooltip only where the text does, and
+ * one long line runs off the window. Lines end between words, or between wide characters.
+ */
+export function tipLines(text: string) {
+  const lines = [""]
+  let used = 0
+  for (const [part] of text
+    .replace(/\s+/g, " ")
+    .matchAll(new RegExp(`${WIDE.source}|(?:(?!${WIDE.source})\\S)+| `, "g"))) {
+    const width = WIDE.test(part) ? 2 : part.length
+    if (used && part !== " " && used + width > TIP_COLUMNS) {
+      lines.push("")
+      used = 0
+    }
+    if (!used && part === " ") continue
+    lines[lines.length - 1] += part
+    used += width
+  }
+  return lines.map((line) => line.trimEnd()).join("\n")
 }
 
 export type EntryItem = "edit" | "remove"

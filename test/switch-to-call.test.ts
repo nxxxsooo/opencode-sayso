@@ -59,7 +59,7 @@ test.each([
     Toast: anything({ Show: (toast: { description: string }) => toasts.push(toast.description) }),
     Store: anything({ Value: (_key: string, initial: unknown) => anything({ Get: () => initial }) }),
     I18n: anything({ Has: () => false, T: (key: string) => key, Locale: () => ({ id: "en" }) }),
-    App: anything({ Arg: () => undefined, Route: () => ({ kind: "home" }) }),
+    App: anything({ Version: "2.7.0", Arg: () => undefined, Route: () => ({ kind: "home" }) }),
     Composer: anything({ Delivery: () => "steer", Agent: () => undefined, Model: () => undefined }),
   }
   const made: Record<string, unknown> = {}

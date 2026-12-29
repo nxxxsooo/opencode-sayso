@@ -10,7 +10,7 @@ import { LOCAL, callable, createHost } from "./host"
 import { createMeetings, meetingButton } from "./meeting"
 import { localCards } from "./page"
 import { Promotions } from "./promoted"
-import { addReplay } from "./replay"
+import { addReplay, type Passages } from "./replay"
 import {
   RESTARTS,
   callPatch,
@@ -695,9 +695,18 @@ export default plugin.defineWindow((ctx) => {
   const offReplay = addReplay(ctx, {
     playing: () => player.playing,
     local: () => Sessions.Routed()?.serverId === LOCAL,
-    toggle: (sessionID, messageID) => {
+    toggle: (sessionID, messageID, passage) => {
       const session = Sessions.Get(sessionID, LOCAL)
-      if (session) void guarded(() => player.toggle(sessionID, messageID, { directory: session.directory }))()
+      if (session) void guarded(() => player.toggle(sessionID, messageID, { directory: session.directory }, passage))()
+    },
+    async passages(sessionID, messageID) {
+      const session = Sessions.Get(sessionID, LOCAL)
+      if (!session) return
+      const found = await desk
+        .call<Passages>("passages", { sessionID, messageID }, { directory: session.directory })
+        .catch(() => undefined)
+      if (!found?.turn) complain(desk.text("replayFailed"))
+      return found
     },
     onChange(listener) {
       listeners.add(listener)

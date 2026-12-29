@@ -11,7 +11,7 @@ export const INK: Rgb = [20, 16, 58]
 export const CREAM: Rgb = [255, 246, 234]
 export const PINK: Rgb = [255, 158, 203]
 export const LIME: Rgb = [201, 241, 61]
-export const VIOLET: Rgb = [106, 76, 214]
+export const VIOLET: Rgb = [74, 31, 214]
 
 /** What words are coloured by: who says them and how much they matter. */
 export interface Inks {

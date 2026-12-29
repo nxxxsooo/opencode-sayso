@@ -47,6 +47,12 @@ The plugin's side is one command; it checks and changes nothing:
 bun run check
 ```
 
+Among its tests, `test/play-button.test.ts` fails when the installed desktop app, or the OpenCode the plugin is built
+against, is of a version whose spacing under an answer is not in `GAPS` (`gui/replay.ts`), which the play button is
+drawn by. With the new version running, see how far the speaker's centre is below the copy icon's, in points at 100%
+zoom (negative where above), add that to the last gap and enter the sum; do so under the latest answer and under an
+earlier one.
+
 Its two writing forms are `bun run format` and `bun run lint:fix`. The helper has cargo's three:
 
 ```sh

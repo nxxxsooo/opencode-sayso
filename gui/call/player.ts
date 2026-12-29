@@ -80,12 +80,12 @@ export class Player {
     for (const listener of this.listeners) listener()
   }
 
-  /** Reads this answer, or stops when it is the one being read. */
-  async toggle(sessionID: string, messageID: string, location: Location) {
+  /** Reads this answer, or one passage of it, or stops when the answer is the one being read. */
+  async toggle(sessionID: string, messageID: string, location: Location, passage?: number) {
     const was = this.playing
     this.stop()
     await this.endReading()
-    if (this.core.active) return this.inCall(sessionID, messageID, was === messageID)
+    if (this.core.active) return this.inCall(sessionID, messageID, was === messageID, passage)
     if (was === messageID) return
     if (this.host.meeting?.()) return this.complain(this.host.text("inMeeting"))
     const current: NonNullable<Player["current"]> = { messageID, location, readID: newReadID() }
@@ -93,7 +93,14 @@ export class Player {
     this.changed()
     await this.aloud(current, location, () =>
       this.host.rpc.read?.(
-        { sessionID, messageID, readID: current.readID, speed: this.host.speed?.(), engine: this.host.engine?.() },
+        {
+          sessionID,
+          messageID,
+          passage,
+          readID: current.readID,
+          speed: this.host.speed?.(),
+          engine: this.host.engine?.(),
+        },
         location,
       ),
     )
@@ -177,14 +184,14 @@ export class Player {
     if (callID) void this.host.rpc.unread?.(callID, location, readID)?.catch(() => undefined)
   }
 
-  private async inCall(sessionID: string, messageID: string, stop: boolean) {
+  private async inCall(sessionID: string, messageID: string, stop: boolean, passage?: number) {
     const { callID, location } = this.core.state
     if (!callID) return
     if (stop) return this.stopReading(this.asked?.messageID === messageID ? this.asked.readID : undefined)
     const asked = { messageID, readID: newReadID() }
     this.asked = asked
     const answer = await this.host.rpc
-      .read?.({ callID, sessionID, messageID, readID: asked.readID }, location)
+      .read?.({ callID, sessionID, messageID, passage, readID: asked.readID }, location)
       .catch(() => undefined)
     // One asked for since, or stopped, says nothing of itself.
     if (!answer?.started && this.asked === asked) this.refused(answer)

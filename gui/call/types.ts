@@ -331,7 +331,15 @@ export interface CallRpc {
   ): Promise<{ started: boolean }>
   /** Reads all of an answer: in the call named, or with none by the speech list alone. */
   read?(
-    input: { callID?: string; sessionID: string; messageID: string; readID: string; speed?: number; engine?: string },
+    input: {
+      callID?: string
+      sessionID: string
+      messageID: string
+      passage?: number
+      readID: string
+      speed?: number
+      engine?: string
+    },
     location: Location | undefined,
   ): Promise<ReadAnswer>
   preview?(

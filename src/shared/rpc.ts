@@ -361,12 +361,17 @@ export const SaySo = {
       input: z.object({ callID: z.string(), sessionID: z.string(), messageID: z.string() }),
       output: started,
     },
+    passages: {
+      input: z.object({ sessionID: z.string(), messageID: z.string() }),
+      output: z.object({ turn: z.string().optional(), passages: z.array(z.string()), holding: z.array(z.number()) }),
+    },
     read: {
       input: z.object({
         callID: z.string().optional(),
         sessionID: z.string(),
         messageID: z.string(),
         readID: z.string(),
+        passage: z.number().int().nonnegative().optional(),
         speed: speed.optional(),
         engine: z.string().optional(),
       }),

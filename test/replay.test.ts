@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test"
 
 import { marked, reading } from "../gui/ui/model"
-import { passageOf, readingOf } from "../src/server/replay"
+import { passageOf, passagesOf, readingOf } from "../src/server/replay"
 import { fakeCall, LOCATION, STARTED } from "./support/call"
 
 const text = (value: string) => ({ type: "text", text: value })
 const session = (messages: unknown[]) => ({ session: { context: async () => messages } }) as never
+const said = (id: string, ...content: unknown[]) => ({ id, type: "assistant", content })
 
 describe("the passage of an answer read again", () => {
   const messages = [
@@ -33,6 +34,47 @@ test("a long answer asked for in full is all there, and so is a long passage", a
   const messages = session([{ id: "a1", type: "assistant", content: [text(`🔊 ${long}`)] }])
   expect((await readingOf(messages, "ses", "a1")).join("")).toBe(long)
   expect(await passageOf(messages, "ses", "a1")).toBe(long)
+})
+
+describe("an answer with tools in it", () => {
+  const tool = { type: "tool" }
+  const messages = session([
+    { id: "u1", type: "user" },
+    said("a1", text("I'll check **the file**."), tool),
+    said("a2", { type: "reasoning", text: "hm" }, text("It is fine.")),
+    said("a3", text("Nothing to change."), tool, text("```\nonly code\n```"), tool),
+    { id: "i1", type: "idle" },
+    { id: "s1", type: "synthetic", text: "a background result" },
+    said("a4", text("The job finished, and every one of its many checks passed without a fault."), tool, text("Done.")),
+    { id: "sh", type: "shell" },
+    said("a5", text("After the command.")),
+  ])
+
+  test("is parted at the tool calls and named by first words, whichever of its steps is asked about", async () => {
+    expect(await passagesOf(messages, "ses", "a2")).toEqual({
+      turn: "a1",
+      passages: [
+        "I'll check the file.",
+        "It is fine. Nothing to change.",
+        "The job finished, and every one of its…",
+        "Done.",
+      ],
+      holding: [1],
+    })
+    expect((await passagesOf(messages, "ses", "a4")).holding).toEqual([2, 3])
+  })
+
+  test("is read by one passage or in full", async () => {
+    expect(await readingOf(messages, "ses", "a1", 1)).toEqual(["It is fine.", "Nothing to change."])
+    expect(await readingOf(messages, "ses", "a1", 9)).toEqual([])
+    expect((await readingOf(messages, "ses", "a1")).join(" ")).toContain("Done.")
+  })
+
+  // The app starts an answer of its own, with its own button, after a command the user ran.
+  test("does not run on into the answer after a shell command", async () => {
+    expect((await readingOf(messages, "ses", "a1")).join(" ")).not.toContain("After the command.")
+    expect((await passagesOf(messages, "ses", "a5")).passages).toEqual(["After the command."])
+  })
 })
 
 const on = (phase: string) => reading({ phase } as never)

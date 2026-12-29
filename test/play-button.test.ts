@@ -1,4 +1,7 @@
 import { describe, expect, mock, test } from "bun:test"
+import { existsSync, readFileSync } from "node:fs"
+
+import root from "../package.json" with { type: "json" }
 
 type Node = { kind: string; props: Record<string, unknown>; children: Node[] }
 const node = (kind: string, props: Record<string, unknown>, children: Node[] = []) => ({ kind, props, children })
@@ -12,7 +15,13 @@ mock.module("@opencode/ui", () => ({
 }))
 // Not followed by the type check: the file is written against the desktop app's own types.
 const source: string = "../gui/replay"
-const { addReplay } = (await import(source)) as { addReplay(ctx: never, input: Record<string, unknown>): void }
+const { addReplay, GAPS } = (await import(source)) as {
+  addReplay(ctx: never, input: Record<string, unknown>): void
+  GAPS: readonly (readonly [string, unknown])[]
+}
+
+/** The desktop app, where this computer has one. */
+const APP = "/Applications/OpenCode.app/Contents/Info.plist"
 
 const turns = [
   { role: "user", messageId: "u1", text: "why is the sea salty" },
@@ -22,26 +31,98 @@ const turns = [
 ]
 
 /** The slot's drawing for one message, and the button and glyph in it. */
-function drawn(messageId: string, playing?: string, version = "2.6.7") {
+function drawn(messageId: string, playing?: string, version = "2.6.7", answer?: unknown, picked?: string) {
   let render: ((view: unknown, props: unknown) => Node | null) | undefined
   let entry: Record<string, unknown> = {}
   const services: Record<string, unknown> = {
     I18n: { T: (key: string) => key, Locale: () => ({ id: "en" }), Changed: { Connect: () => ({ Disconnect() {} }) } },
     Timeline: { Turns: () => turns },
     App: { Version: version },
+    Menu: { OpenAsync: async (spec: unknown) => (menus.push(spec), picked ?? null) },
   }
+  const menus: unknown[] = []
+  const toggled: unknown[][] = []
   addReplay(
     {
       GetService: (name: string) => services[name],
       AddSlot: (spec: { render: typeof render }) => ((render = spec.render), { Withdraw() {} }),
       AddMenuItem: (spec: Record<string, unknown>) => ((entry = spec), { Withdraw() {} }),
     } as never,
-    { playing: () => playing, local: () => true, toggle() {}, onChange: () => () => {} },
+    {
+      playing: () => playing,
+      local: () => true,
+      toggle: (...args: unknown[]) => void toggled.push(args.slice(1)),
+      passages: async () => answer,
+      onChange: () => () => {},
+    },
   )
   const row = render!({ Handler: (run: unknown) => run }, { sessionId: "s", messageId, completed: true })!
   const button = row.children[0]
-  return { row: row.props, button: button.props, glyph: button.children[0].props, entry }
+  return { row: row.props, button: button.props, glyph: button.children[0].props, entry, menus, toggled }
 }
+
+const settle = () => new Promise((resolve) => setTimeout(resolve))
+const one = { turn: "a2", passages: ["Scattering."], holding: [0] }
+const three = { turn: "a2", passages: ["I'll check the file.", "It is fine.", "Done."], holding: [1] }
+
+/** The button under `a2` is pressed. */
+async function pressed(answer: unknown, picked?: string, playing?: string) {
+  const it = drawn("a2", playing, "2.7.0", answer, picked)
+  ;(it.button.onPress as () => void)()
+  await settle()
+  return it
+}
+
+/** The entry of the message's menu is chosen on this step of the answer. */
+async function clicked(answer: unknown, picked?: string, playing?: string) {
+  const it = drawn("a2", playing, "2.7.0", answer, picked)
+  ;(it.entry.run as (id: string, message: unknown) => void)("step", { sessionId: "s", messageId: "step" })
+  await settle()
+  return it
+}
+
+describe("an answer in passages", () => {
+  test("of one is read as a whole, without a menu", async () => {
+    const { menus, toggled } = await pressed(one)
+    expect([menus, toggled]).toEqual([[], [["a2"]]])
+  })
+
+  test("of several offers all of it and each by its first words", async () => {
+    const { menus, toggled } = await pressed(three, "2")
+    expect(menus).toMatchObject([
+      {
+        anchorKey: "opencode-sayso-replay-a2",
+        items: [
+          { id: "all", title: "ui.playAll" },
+          { kind: "separator" },
+          { id: "0", title: "I'll check the file." },
+          { id: "1", title: "It is fine." },
+          { id: "2", title: "Done." },
+        ],
+      },
+    ])
+    expect(toggled).toEqual([["a2", 2]])
+    expect((await pressed(three, "all")).toggled).toEqual([["a2", undefined]])
+    expect((await pressed(three)).toggled).toEqual([])
+  })
+
+  test("is stopped by the button while it is read, with no menu", async () => {
+    const { menus, toggled } = await pressed(three, undefined, "a2")
+    expect([menus, toggled]).toEqual([[], [["a2"]]])
+  })
+
+  test("is read by the passage of the step whose menu was used, and stopped there too", async () => {
+    const { menus, toggled } = await clicked(three)
+    expect([menus, toggled]).toEqual([[], [["a2", 1]]])
+    expect((await clicked(three, undefined, "a2")).toggled).toEqual([["a2"]])
+  })
+
+  test("is offered where the step's message holds more than one passage", async () => {
+    const { menus, toggled } = await clicked({ ...three, holding: [0, 1] }, "0")
+    expect(menus).toHaveLength(1)
+    expect(toggled).toEqual([["a2", 0]])
+  })
+})
 
 describe("the play button under an answer", () => {
   test("is the size of the app's copy button and stands at the right end of its row", () => {
@@ -64,9 +145,13 @@ describe("the play button under an answer", () => {
     expect(glyph).toMatchObject({ color: "#80808080", hoverGroupColor: "icon-weak" })
   })
 
-  test("is left where the slot is on a version of the app whose spacing has not been measured", () => {
+  test("keeps the last measured spacing on a newer version of the app", () => {
+    for (const version of ["2.7.1", "2.10.0", "3.0.0"]) expect(drawn("a1", undefined, version).row.mt).toBe(-24)
+  })
+
+  test("is left where the slot is on a version older than any measured", () => {
     for (const id of ["a1", "a2"]) {
-      const { row, button } = drawn(id, undefined, "2.7.0")
+      const { row, button } = drawn(id, undefined, "2.6.6")
       expect([row.mt, row.justify, button.ml]).toEqual([undefined, undefined, -2])
     }
   })
@@ -79,5 +164,18 @@ describe("the play button under an answer", () => {
     const { button, glyph } = drawn("a1", "a1")
     expect(button).toMatchObject({ label: "ui.stopPlay" })
     expect(glyph.color).toBe("accent")
+  })
+})
+
+describe("the spacing has been measured", () => {
+  const measured = GAPS.map(([version]) => version)
+
+  test("on the version of OpenCode the plugin is built against", () => {
+    expect(measured).toContain(root.devDependencies["@opencode/plugin"])
+  })
+
+  test.skipIf(!existsSync(APP))("on the version of the desktop app installed here", () => {
+    const plist = readFileSync(APP, "utf8")
+    expect(measured).toContain(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)</.exec(plist)![1]!)
   })
 })

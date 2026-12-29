@@ -7,10 +7,9 @@ import ui from "@opencode/ui"
 import { audible, connecting, replying } from "../call/core"
 import type { CallState, Setup, Stage } from "../call/core"
 import type { Settings, SettingsKey } from "../settings"
-import { FPS, buddy, poseOf } from "./buddy"
-import type { Look } from "./buddy"
+import { FPS, PAIR_W, assistantPose, pair } from "./buddy"
+import type { Talk } from "./buddy"
 import {
-  INTRO_MS,
   LEFT_MS,
   SENT_MS,
   buttonView,
@@ -19,6 +18,7 @@ import {
   reading,
   readerName,
   smooth,
+  tipLines,
   stripLines,
   stripView,
   transcriptItems,
@@ -45,6 +45,7 @@ import {
   press,
   stripFrame,
   textButton,
+  wordsText,
 } from "./strip"
 import { VOICE_POPOVER, createVoicePanel } from "./voicepanel"
 
@@ -137,9 +138,11 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
   let still = false
   let unseen = 0
   let frame = 0
-  let level = 0
-  /** How the character was last drawn; none while the strip shows an icon in its place. */
-  let look: Look | undefined
+  /** The displayed levels of what is read and of what the user says. */
+  let said = 0
+  let heard = 0
+  /** How the characters were last drawn; none while the strip shows an icon in their place. */
+  let look: Talk | undefined
   let drawn = ""
   /** The failed call whose strip was closed. */
   let dismissed: number | undefined
@@ -162,14 +165,15 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     const state = source.state()
     // Muted, the levels matter only while a reply is said, which they alone can tell: no listener
     // hears of them, so the strip keeps looking from the moment a reply is open.
-    return audible(state) && (!state.muted || source.stage() === "speaking" || replying(state))
+    // The assistant's character also looks about while the session is at work.
+    return audible(state) && (!state.muted || source.stage() === "speaking" || replying(state) || !!state.mainActivity)
   }
 
   const running = () => !disposed && metering() && unseen < UNSEEN_FRAMES
 
-  const picture = (shown: Look) => (still ? buddy(shown, 0, 0) : buddy(shown, level, frame))
+  const picture = (shown: Talk) => (still ? pair(shown, 0, 0, 0) : pair(shown, said, heard, frame))
 
-  /** Draws the strip again if the character would look different now. */
+  /** Draws the strip again if the characters would look different now. */
   function move() {
     if (!look) return
     const next = JSON.stringify(picture(look))
@@ -187,8 +191,8 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     task.defer(async () => {
       while (running()) {
         const state = source.state()
-        const heard = source.stage() === "speaking" ? state.levels.speaker : state.levels.input || state.levels.sent
-        level = smooth(level, heard)
+        said = smooth(said, state.levels.speaker)
+        heard = smooth(heard, state.levels.input || state.levels.sent)
         frame++
         move()
         // The stage can turn on the levels alone, which no listener is told about.
@@ -201,7 +205,8 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         // oxlint-disable-next-line no-await-in-loop -- one frame after another
         await task.wait(FRAME_SECONDS)
       }
-      level = 0
+      said = 0
+      heard = 0
       frame = 0
       animating = false
       // The loop may have ended on the very change that is still to be shown: speech that ended while muted.
@@ -299,27 +304,24 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     )
   }
 
-  function levelLabel(shown: StripView) {
-    if (shown.indicator !== "voice") return t("ui.level")
-    const state = source.state()
-    return t("ui.voiceLevelNamed", { voice: readerName(state, source.setup()?.voice) })
+  function characters(talk: Talk, label: string, help?: string) {
+    look = talk
+    const shapes = picture(talk)
+    drawn = JSON.stringify(shapes)
+    return character(shapes, label, help, PAIR_W, "top")
   }
 
   function indicator(shown: StripView, dark: boolean) {
     look = undefined
-    // A call that took a meeting's place keeps the character while it connects.
-    if (shown.indicator === "busy" && source.switched()) {
-      look = { pose: "work", muted: false, dark }
-      const shapes = picture(look)
-      drawn = JSON.stringify(shapes)
-      return character(shapes, shown.title)
-    }
+    // A title that is not written out is the characters' tooltip.
+    const help = shown.quiet ? [shown.title, shown.help].filter(Boolean).join("\n") : undefined
+    // A call that took a meeting's place keeps the characters while it connects.
+    if (shown.indicator === "busy" && source.switched())
+      return characters({ pose: "work", talking: false, muted: false, dark }, shown.title)
     if (shown.indicator === "busy") return busyFigure()
-    if (shown.indicator === "error") return errorFigure()
-    look = { pose: poseOf(shown), muted: shown.muted, dark }
-    const shapes = picture(look)
-    drawn = JSON.stringify(shapes)
-    return character(shapes, levelLabel(shown))
+    if (shown.indicator === "error") return errorFigure(PAIR_W)
+    const { talking, muted } = shown
+    return characters({ pose: assistantPose(shown), talking, muted, dark }, shown.title, help)
   }
 
   /** The app's danger variant leaves an icon button plain, so the tint is drawn around it. */
@@ -359,15 +361,25 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         return icon("listen", t("ui.toMeeting"), actions.switchToMeeting)
       case "send": {
         const id = source.state().draft?.id
-        return text(t("ui.send"), () => actions.sendDraft(id), { variant: "neutral", label: t("ui.sendHelp") })
+        const { sending } = shown
+        // The seconds until it goes by itself, where that is known.
+        const left = sending?.until === undefined ? 0 : Math.ceil((sending.until - Date.now()) / 1000)
+        return icon("arrow-up", t("ui.send"), () => actions.sendDraft(id), {
+          raised: true,
+          ink: "text-interactive",
+          mark: left > 0 ? String(left) : sending ? "…" : undefined,
+        })
       }
       case "discard": {
         const id = source.state().draft?.id
-        return text(t("ui.discard"), () => actions.discardDraft(id), { label: t("ui.discardHelp") })
+        return icon("outline-trash", t("ui.discard"), () => actions.discardDraft(id))
       }
       case "keep": {
         const id = source.state().leftOut?.id
-        return text(t("ui.send"), () => id && actions.keepLeftOut?.(id), { label: t("ui.keepHelp") })
+        return icon("arrow-up", t("ui.keepHelp"), () => id && actions.keepLeftOut?.(id), {
+          raised: true,
+          ink: "text-interactive",
+        })
       }
       case "stop":
         // Gone when the reading ends: the focus, if it was here, moves to the button beside it.
@@ -402,30 +414,6 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     }
   }
 
-  /** The note beside the state; the one that names the engine and the voice opens the voices. */
-  function detail(view: View, shown: StripView) {
-    const line = noteText(shown.detail!, shown.voices ? undefined : (shown.help ?? shown.detail))
-    if (!shown.voices) return line
-    return ui.box(
-      {
-        key: "opencode-sayso-voice-line",
-        shrink: true,
-        minW: 0,
-        px: 4,
-        radius: 4,
-        hover: "surface-hover",
-        cursor: "pointer",
-        focusable: true,
-        role: "button",
-        label: `${shown.detail}, ${t("ui.voices")}`,
-        help: shown.help ?? t("ui.voices"),
-        helpSide: "top",
-        onPress: press(view, () => openVoices("opencode-sayso-voice-line")),
-      },
-      [line],
-    )
-  }
-
   /**
    * Whether the call has anything to show in the strip's place. What draws there reads this first,
    * so that it is drawn again when the call changes.
@@ -444,8 +432,11 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     still = !!view.reducedMotion
     if (metering()) animate()
     const sessionID = props.draft ? undefined : (props.sessionId ?? source.currentSession())
-    const { liveAt, sent, leftOut } = source.state()
-    const ends = [liveAt && liveAt + INTRO_MS, sent && sent.at + SENT_MS, leftOut && leftOut.at + LEFT_MS]
+    const { sent, leftOut, draft } = source.state()
+    // The next second of the countdown on the send button.
+    const tick =
+      draft?.state === "holding" && draft.until ? Date.now() + ((draft.until - Date.now() - 1) % 1000) + 1 : 0
+    const ends = [sent && sent.at + SENT_MS, leftOut && leftOut.at + LEFT_MS, tick]
     const next = Math.min(...ends.map((end) => (end ?? 0) - Date.now()).filter((left) => left > 0))
     clearTimeout(lapse)
     if (Number.isFinite(next)) lapse = setTimeout(() => changed.Fire(), next)
@@ -470,6 +461,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
           canStop: !!actions.stopReading,
           talkKey: source.talk(),
           switchable: source.switchable(),
+          characters: true,
           t,
         })
         stripShown = !!shown
@@ -480,8 +472,12 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         const beside = !!shown.detail && !shown.important && !lines.above
         const head = headRow(
           indicator(shown, view.dark),
-          { text: shown.title, tone: shown.tone },
-          beside ? detail(view, shown) : null,
+          { text: shown.title, tone: shown.tone, quiet: shown.quiet },
+          beside
+            ? shown.words
+              ? wordsText(shown.detail!)
+              : noteText(shown.detail!, shown.help ?? tipLines(shown.detail!), "top")
+            : null,
           shown.important ? null : buttons,
         )
         return stripFrame(
@@ -508,7 +504,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
               : null,
             lines.above
               ? ui.row({ key: "opencode-sayso-words", w: "full", gap: 6, align: "center" }, [
-                  ui.row({ grow: 1, shrink: true, minW: 0 }, [detail(view, shown)]),
+                  wordsText(shown.detail!),
                   ...lines.words.map((action) => control(view, shown, action)),
                 ])
               : null,
