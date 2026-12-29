@@ -1,40 +1,18 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node"],
-  "env": {
-    "node": true,
-    "es2024": true
-  },
-  "categories": {
-    "correctness": "error",
-    "suspicious": "warn",
-    "perf": "warn"
-  },
+  // `check` fails on a warning too, so there is no level below "error".
+  "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
+  // What the code holds to that no category above turns on.
   "rules": {
-    "eslint/no-unused-vars": [
-      "error",
-      {
-        "argsIgnorePattern": "^_",
-        "varsIgnorePattern": "^_"
-      }
-    ],
-    "typescript/consistent-type-imports": [
-      "warn",
-      {
-        "fixStyle": "inline-type-imports"
-      }
-    ],
+    // A leading underscore marks what is taken apart or passed in and not used.
+    "eslint/no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
     "eslint/eqeqeq": ["error", "smart"],
     "eslint/no-var": "error",
-    "eslint/prefer-const": "error"
+    "eslint/prefer-const": "error",
+    "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }]
   },
-  "overrides": [
-    {
-      "files": ["gui/**"],
-      "rules": {
-        "import/default": "off"
-      }
-    }
-  ],
+  // `@opencode/ui` is handed in by the app, and this rule finds no default export in it.
+  "overrides": [{ "files": ["gui/**"], "rules": { "import/default": "off" } }],
   "ignorePatterns": ["native/target/**", "npm/**"]
 }

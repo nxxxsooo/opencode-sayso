@@ -691,7 +691,8 @@ export interface PageSource {
   later?(ms: number, run: () => void): () => void
 }
 
-const TRIAL_TIMEOUT = 60_000
+/** In seconds. */
+const TRIAL_TIMEOUT = 60
 /** What was read is asked for again after this long, when the page is looked at. */
 const FRESH = 20_000
 

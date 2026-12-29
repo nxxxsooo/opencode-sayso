@@ -367,8 +367,8 @@ Every option, every notice and how it works: [reference](https://github.com/nxxx
   </picture>
 </p>
 
-## Origin and license
+## License
 
-Say So began from [opencode-gpt-live](https://github.com/malhashemi/opencode-gpt-live) by M. Adel Alhashemi and is developed on its own. [MIT](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE); third-party licenses are in [NOTICE](https://github.com/nxxxsooo/opencode-sayso/blob/main/NOTICE).
+[MIT](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE); third-party licenses are in [NOTICE](https://github.com/nxxxsooo/opencode-sayso/blob/main/NOTICE).
 
 Not affiliated with or endorsed by xAI or the OpenCode team. Grok is a trademark of xAI.

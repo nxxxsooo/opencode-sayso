@@ -1,18 +1,16 @@
 /**
- * OpenCode maps `@opentui/core` to its own runtime copy only for imports in the plugin's
- * entry file. The entry passes the module in, so every renderable belongs to the host.
+ * The host's `@opentui/core`. Importing it anywhere but the entry file would load a second copy,
+ * whose renderables OpenCode cannot draw: everything else takes it from here.
  */
 import type * as OpenTUI from "@opentui/core"
 
 export type Core = typeof OpenTUI
 
-let module: Core | undefined
+let provided: Core | undefined
 
-export function useCore(value: Core) {
-  module = value
-}
+export const useCore = (opentui: Core) => void (provided = opentui)
 
-export function core(): Core {
-  if (!module) throw new Error("opencode-sayso: @opentui/core was not provided by the entry file")
-  return module
+export function core() {
+  if (!provided) throw new Error("opencode-sayso: the entry file did not pass in @opentui/core")
+  return provided
 }

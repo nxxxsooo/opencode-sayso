@@ -13,19 +13,16 @@ const { fill, MESSAGES } = require("./call/messages")
 function blank() {
   return {
     phase: "idle",
-    muted: false,
     startedAt: 0,
     liveAt: 0,
-    inputLevel: 0,
-    micLevel: 0,
-    speakerLevel: 0,
-    queued: 0,
+    muted: false,
+    levels: { input: 0, sent: 0, speaker: 0 },
     entries: [],
     revision: 0,
   }
 }
 
-const turn = (id, kind, text, past) => ({ id, kind, text, arrivals: [], final: true, at: 0, past })
+const turn = (id, kind, text) => ({ id, kind, text, arrivals: [], final: true, at: 0 })
 
 module.exports = plugin.defineWindow((ctx) => {
   const Sessions = ctx.GetService("Sessions")
@@ -44,10 +41,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function transcript() {
     return [
-      turn("1", "user", "昨天那个 README 改完了吗？", true),
-      turn("2", "assistant", "改完了，已经提交。", true),
-      { id: "3", kind: "notice", text: message("connected"), tone: "info", at: 0 },
-      turn("4", "user", "帮我给重连的退避逻辑加一个测试。"),
+      { id: "3", kind: "notice", text: message("connectedDirect"), tone: "info", at: 0 },
       turn("5", "assistant", "好的，我交给 OpenCode 去做。"),
       { id: "6", kind: "task", taskID: "a", text: "为退避重置添加测试", status: "done", at: 0 },
       {
@@ -60,13 +54,11 @@ module.exports = plugin.defineWindow((ctx) => {
         at: 0,
       },
       turn("8", "assistant", "测试写好了，但整组测试里有一个没通过。要我让它继续修吗？"),
-      turn("9", "user", "修吧，顺便看一下看门狗的超时时间是不是太短了，二十五秒在弱网下可能会误判。"),
       { id: "10", kind: "task", taskID: "c", text: "修复失败的测试并检查看门狗超时", status: "running", at: 0 },
       { id: "11", kind: "task", taskID: "d", text: "更新 CHANGELOG", status: "queued", at: 0 },
     ]
   }
 
-  /** The first session is on screen; `elsewhere` puts the call in the second. */
   function build(scenario) {
     const sessions = Sessions.List()
     const base = {
@@ -84,18 +76,16 @@ module.exports = plugin.defineWindow((ctx) => {
       empty: blank(),
       connecting: { ...base, ...connecting },
       asking: { ...base, ...connecting, asking: "OpenCode" },
-      listening: { ...base, inputLevel: 0.3 },
-      thinking: { ...base, voiceActivity: "handing work to OpenCode" },
-      speaking: { ...base, speakerLevel: 0.6, mainActivity: "running a command", queued: 1 },
+      listening: { ...base, levels: { input: 0.3, sent: 0, speaker: 0 } },
+      speaking: { ...base, levels: { input: 0, sent: 0, speaker: 0.6 }, mainActivity: "running a command" },
       muted: { ...base, muted: true, mainActivity: "editing code" },
       noinput: { ...base, noInput: "USB Microphone" },
-      reconnecting: { ...base, phase: "connecting", reconnecting: true },
+      reconnecting: { ...base, phase: "reconnecting" },
       error: {
         ...base,
         phase: "error",
         error: message("failureDropped", { detail: "closed (1006)" }),
       },
-      elsewhere: { ...base, sessionID: sessions[1] && sessions[1].id, inputLevel: 0.2 },
     }
     return { ...(states[scenario] || states.listening), revision: shown.revision + 1 }
   }
@@ -126,6 +116,14 @@ module.exports = plugin.defineWindow((ctx) => {
             }
           : { ok: true },
       settings: () => settings,
+      remote: () => false,
+      meeting: () => undefined,
+      switchable: () => false,
+      switched: () => false,
+      polishedBy: () => "",
+      setup: () => null,
+      voices: () => [],
+      talk: () => false,
       onChange(listener) {
         listeners.add(listener)
         return () => listeners.delete(listener)
@@ -136,8 +134,6 @@ module.exports = plugin.defineWindow((ctx) => {
       hangUp: () => apply("idle"),
       toggleMute: () => patch({ muted: !shown.muted }),
       openTranscript: () => Layout.TogglePanel("transcript"),
-      goToCall: () => Tabs.Open({ server: "local", sessionId: shown.sessionID, focus: true }),
-      startFresh: () => apply("connecting"),
       onSettings: (next) => (settings = next),
     },
   )

@@ -17,7 +17,6 @@ import {
   lastMarked,
   mineMenu,
   moreMenu,
-  offersFresh,
   smooth,
   stripLines,
   stripView,
@@ -30,16 +29,24 @@ import { passage } from "../../gui/ui/passage"
 const catalogs: Record<string, Record<string, string>> = { en, zh, zht, de }
 const t = (key: string, variables?: Record<string, string | number>) => fill(catalogs.en[key] ?? key, variables)
 
+/** Messages that wait for the session to take them up. */
+const queue = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `q${index}`,
+    kind: "task" as const,
+    taskID: `q${index}`,
+    text: "",
+    status: "queued" as const,
+    at: 0,
+  }))
+
 const state = (patch: Partial<CallState> = {}): CallState => ({
   phase: "live",
   sessionID: "a",
-  muted: false,
   startedAt: 1,
   liveAt: 2,
-  inputLevel: 0,
-  micLevel: 0,
-  speakerLevel: 0,
-  queued: 0,
+  muted: false,
+  levels: { input: 0, sent: 0, speaker: 0 },
   entries: [],
   revision: 0,
   ...patch,
@@ -60,11 +67,11 @@ const strip = (patch: Partial<CallState> = {}, stage: Stage = "listening", input
 
 const places = (text: string) => [...text.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]).toSorted()
 
-const hearing = () => strip({ mode: "direct", draft: { id: "d", state: "speaking", text: "run the tests" } })!
+const hearing = () => strip({ draft: { id: "d", state: "speaking", text: "run the tests" } })!
 
 describe("the user's words in a narrow window", () => {
   test("take a line of their own with what is done with them, so the title's line stays as it was", () => {
-    const listening = strip({ mode: "direct" })!
+    const listening = strip()!
     const lines = stripLines(hearing(), true)
     expect(lines.above).toBe("run the tests")
     expect(lines.words).toEqual(["send", "discard"])
@@ -77,16 +84,15 @@ describe("the user's words in a narrow window", () => {
 })
 
 const offered = (patch: Partial<CallState>, stage: Stage = "listening") =>
-  strip({ mode: "direct", ...patch }, stage, { switchable: true })!.actions
+  strip({ ...patch }, stage, { switchable: true })!.actions
 
 describe("the way to a meeting on a call's strip", () => {
   test("is first while the call is calm, so that no other button moves", () => {
     for (const patch of [{}, { muted: true }] as const) {
       expect(offered(patch)).toEqual(["meeting", "more", "mute", "hangUp"])
-      expect(offered(patch).slice(1)).toEqual(strip({ mode: "direct", ...patch })!.actions)
+      expect(offered(patch).slice(1)).toEqual(strip({ ...patch })!.actions)
     }
-    expect(offered({}, "thinking")[0]).toBe("meeting")
-    expect(offered({ hungUp: true })).toEqual(["meeting", "stop"])
+    expect(offered({ phase: "reading" })).toEqual(["meeting", "stop"])
   })
 
   test("is left out while words are on their way, or something is wrong", () => {
@@ -98,10 +104,10 @@ describe("the way to a meeting on a call's strip", () => {
   })
 
   test("is in the More menu of a narrow window", () => {
-    const shown = strip({ mode: "direct" }, "listening", { switchable: true })!
+    const shown = strip({}, "listening", { switchable: true })!
     expect(stripLines(shown, true)).toEqual({ words: [], actions: ["more", "mute", "hangUp"], menued: true })
     expect(stripLines(shown, false).actions).toContain("meeting")
-    expect(moreMenu({ again: false, direct: true, start: true, meeting: true }, t)[0]!.id).toBe("meeting")
+    expect(moreMenu({ again: false, meeting: true }, t)[0]!.id).toBe("meeting")
   })
 })
 
@@ -130,12 +136,12 @@ describe("locales", () => {
     )
     const used = [...source.join("\n").matchAll(/"((?:ui|page)\.[\w.]*\w)"/g)].map((match) => match[1])
     expect(used.filter((key) => !(key in en))).toEqual([])
-    for (const stage of ["listening", "thinking", "speaking"]) expect(en).toHaveProperty([`ui.${stage}`])
+    for (const stage of ["listening", "speaking"]) expect(en).toHaveProperty([`ui.${stage}`])
   })
 })
 
-const button = (patch: Partial<CallState>, ok = true, elsewhere?: string) =>
-  buttonView(state(patch), ok ? { ok: true } : { ok: false, reason: "Open a session" }, t, elsewhere)
+const button = (patch: Partial<CallState>, ok = true) =>
+  buttonView(state(patch), ok ? { ok: true } : { ok: false, reason: "Open a session" }, t)
 
 describe("button", () => {
   test("follows the call", () => {
@@ -150,11 +156,6 @@ describe("button", () => {
     expect(button({ phase: "idle" }, false)).toMatchObject({ kind: "unavailable", disabled: true })
     expect(button({ phase: "idle" }, false).help).toContain("Open a session")
   })
-
-  test("still hangs up a call that runs in another session", () => {
-    expect(button({ phase: "live" }, false, "Docs")).toMatchObject({ kind: "live", disabled: false })
-    expect(button({ phase: "live" }, false, "Docs").label).toContain("Docs")
-  })
 })
 
 describe("strip", () => {
@@ -165,8 +166,7 @@ describe("strip", () => {
 
   test("makes it plain that the user can speak once connected", () => {
     expect(strip()).toMatchObject({ title: "You can speak now", tone: "success", indicator: "mic" })
-    expect(strip({}, "thinking")?.title).toBe("Thinking…")
-    expect(strip({ speakerLevel: 0.5 }, "speaking")).toMatchObject({ indicator: "voice" })
+    expect(strip({ levels: { input: 0, sent: 0, speaker: 0.5 } }, "speaking")).toMatchObject({ indicator: "voice" })
   })
 
   test("shows connecting and the permission prompt", () => {
@@ -177,7 +177,7 @@ describe("strip", () => {
   })
 
   test("says that a dropped connection is being made again, and still lets the user hang up", () => {
-    const view = strip({ phase: "connecting", reconnecting: true }, "connecting")
+    const view = strip({ phase: "reconnecting" }, "connecting")
     expect(view).toMatchObject({
       title: "Reconnecting…",
       detail: "The connection to Grok dropped. Grok can't hear you until it is back.",
@@ -186,10 +186,10 @@ describe("strip", () => {
       actions: ["more", "mute", "hangUp"],
     })
     // The system's question about the microphone still comes first.
-    expect(strip({ phase: "connecting", reconnecting: true, asking: "OpenCode" }, "connecting")?.title).toBe(
+    expect(strip({ phase: "reconnecting", asking: "OpenCode" }, "connecting")?.title).toBe(
       "Waiting for microphone access",
     )
-    expect(button({ phase: "connecting", reconnecting: true })).toMatchObject({
+    expect(button({ phase: "reconnecting" })).toMatchObject({
       kind: "connecting",
       label: "End the voice call",
     })
@@ -207,17 +207,9 @@ describe("strip", () => {
   })
 
   test("says what the session is doing and what is queued", () => {
-    expect(strip({ mainActivity: "reading files", queued: 2 })?.detail).toBe("OpenCode: reading files · 2 queued")
-    expect(strip({ voiceActivity: "handing work to OpenCode" }, "thinking")?.detail).toBe("Handing work to OpenCode")
-  })
-
-  test("names the call's session and offers the way back from another one", () => {
-    for (const sessionID of ["b", undefined]) {
-      const view = strip({}, "listening", { sessionID })
-      expect(view?.detail).toContain("Fix the stream")
-      expect(view?.actions[0]).toBe("goToCall")
-    }
-    expect(strip()?.actions).not.toContain("goToCall")
+    expect(strip({ mainActivity: "reading files", entries: queue(2) })?.detail).toBe(
+      "OpenCode: reading files · 2 queued",
+    )
   })
 })
 
@@ -282,27 +274,23 @@ test("the pose follows what the strip shows, and muted only a reading moves it",
   expect(pose()).toBe("listen")
   expect(pose({}, "speaking")).toBe("read")
   expect(pose({ muted: true }, "speaking")).toBe("read")
-  expect(pose({}, "thinking")).toBe("work")
-  expect(pose({ mode: "direct", mainActivity: "running a command" })).toBe("work")
+  expect(pose({ mainActivity: "running a command" })).toBe("work")
   const draft = { id: "d", state: "speaking", text: "跑" } as const
-  expect(pose({ mode: "direct", mainActivity: "running a command", draft })).toBe("listen")
+  expect(pose({ mainActivity: "running a command", draft })).toBe("listen")
   expect(pose({ muted: true })).toBe("rest")
-  expect(pose({ mode: "direct", muted: true, draft: { ...draft, state: "holding" } })).toBe("rest")
+  expect(pose({ muted: true, draft: { ...draft, state: "holding" } })).toBe("rest")
   expect(pose({ noInput: "USB" })).toBe("rest")
 })
 
-test("the transcript sets earlier calls apart and labels tasks", () => {
-  const turn = { kind: "user" as const, text: "hi", arrivals: [] as number[], final: true, at: 0 }
+test("the transcript keeps notices and labels tasks", () => {
   const entries: Entry[] = [
-    { ...turn, id: "1", past: true },
     { id: "2", kind: "notice", text: "Connected", tone: "info", at: 0 },
     { id: "3", kind: "task", taskID: "t", text: "Run tests", status: "failed", detail: "exit 1", at: 0 },
   ]
-  const items = transcriptItems(entries, t)
-  expect(items.map((item) => item.type)).toEqual(["divider", "user", "divider", "notice", "task"])
-  expect(items[1].dim).toBe(true)
-  expect(items[4]).toMatchObject({ statusLabel: "Failed", detail: "exit 1", dim: false })
-  expect(transcriptItems([], t)).toEqual([])
+  const items = transcriptItems(entries, t, "Luna")
+  expect(items.map((item) => item.type)).toEqual(["notice", "task"])
+  expect(items[1]).toMatchObject({ statusLabel: "Failed", detail: "exit 1" })
+  expect(transcriptItems([], t, "Luna")).toEqual([])
 })
 
 test("a live strip has the menu leftmost, then the microphone, and hang up last", () => {
@@ -312,20 +300,18 @@ test("a live strip has the menu leftmost, then the microphone, and hang up last"
 
 test("what waits or was left out stays left of the menu", () => {
   const waiting = { id: "d1", text: "跑测试。", state: "holding" as const, until: 1_000 }
-  expect(strip({ mode: "direct", draft: waiting })?.actions).toEqual(["send", "discard", "more", "mute", "hangUp"])
+  expect(strip({ draft: waiting })?.actions).toEqual(["send", "discard", "more", "mute", "hangUp"])
   const leftOut = { id: "d2", text: "下午开会。", at: 100_000 }
-  expect(strip({ mode: "direct", leftOut })?.actions).toEqual(["keep", "more", "mute", "hangUp"])
+  expect(strip({ leftOut })?.actions).toEqual(["keep", "more", "mute", "hangUp"])
 })
 
-test("stop reading appears only while a direct call reads something", () => {
-  const direct = { mode: "direct" } as const
+test("stop reading appears only while something is read", () => {
   const can = { canStop: true }
   // Left of the microphone, so that the microphone and hang up keep their places.
-  expect(strip(direct, "speaking", can)?.actions).toEqual(["more", "stop", "mute", "hangUp"])
-  expect(strip({ ...direct, replaying: "m1" }, "listening", can)?.actions[1]).toBe("stop")
-  expect(strip(direct, "listening", can)?.actions).not.toContain("stop")
-  expect(strip({}, "speaking", can)?.actions).not.toContain("stop")
-  expect(strip(direct, "speaking")?.actions).not.toContain("stop")
+  expect(strip({}, "speaking", can)?.actions).toEqual(["more", "stop", "mute", "hangUp"])
+  expect(strip({ replaying: "m1" }, "listening", can)?.actions[1]).toBe("stop")
+  expect(strip({}, "listening", can)?.actions).not.toContain("stop")
+  expect(strip({}, "speaking")?.actions).not.toContain("stop")
 })
 
 const reply = (messageId: string, text: string) => ({ role: "assistant", messageId, text })
@@ -333,34 +319,19 @@ const reply = (messageId: string, text: string) => ({ role: "assistant", message
 const ids = (can: Parameters<typeof moreMenu>[0]) => moreMenu(can, t).map((item) => item.id)
 
 test("the menu offers reading again only when there is something to read", () => {
-  expect(ids({ again: false, direct: true, start: true })).toEqual(["voice", "transcript", "settings"])
-  expect(ids({ again: true, direct: true, start: true })).toEqual(["again", "voice", "transcript", "settings"])
-})
-
-test("only a conversation can be started over, without its history", () => {
-  expect(moreMenu({ again: false, direct: false, start: false }, t)[2]).toMatchObject({
-    id: "restart",
-    title: "Start the call over",
-    enabled: false,
-  })
-})
-
-test("the transcript offers a call without history only in a conversation", () => {
-  expect(offersFresh({ mode: "conversation" })).toBe(true)
-  expect(offersFresh({ mode: "direct" })).toBe(false)
-  expect(offersFresh({})).toBe(false)
+  expect(ids({ again: false })).toEqual(["voice", "transcript", "settings"])
+  expect(ids({ again: true })).toEqual(["again", "voice", "transcript", "settings"])
 })
 
 test("a new session's page says that speaking starts a session", () => {
-  const call = { mode: "direct" } as const
-  expect(strip(call, "listening", { sessionID: undefined, page: true })?.detail).toBe("Speaking starts a new session")
-  expect(strip(call, "listening", { sessionID: undefined })?.detail).toBe("Open a session to speak to it")
+  expect(strip({}, "listening", { sessionID: undefined, page: true })?.detail).toBe("Speaking starts a new session")
+  expect(strip({}, "listening", { sessionID: undefined })?.detail).toBe("Open a session to speak to it")
 })
 
 test("words that could not get a session stay with the reason, to be sent again, muted or not", () => {
   const draft = { id: "one", state: "parked", text: "Run the tests.", reason: "failed", detail: "No model" } as const
   for (const muted of [false, true]) {
-    const view = strip({ mode: "direct", muted, draft }, "listening", { sessionID: undefined, page: true })
+    const view = strip({ muted, draft }, "listening", { sessionID: undefined, page: true })
     expect(view).toMatchObject({ title: "Couldn't start a new session", important: true })
     expect(view?.detail).toContain("No model")
     expect(view?.detail).toContain("Run the tests.")
@@ -369,7 +340,7 @@ test("words that could not get a session stay with the reason, to be sent again,
 })
 
 test("a message that went to a session not on screen has its session named", () => {
-  const call = { mode: "direct", sent: { sessionID: "b", at: 1_000 } } as const
+  const call = { sent: { sessionID: "b", at: 1_000 } } as const
   const line = (input: Partial<StripInput>) => strip(call, "listening", { sentTitle: "Docs", ...input })?.detail
   expect(line({ now: 2_000 })).toBe("Sent to “Docs”")
   expect(line({ now: 2_000, sessionID: undefined, page: true })).toBe("Sent to “Docs”")
@@ -377,13 +348,13 @@ test("a message that went to a session not on screen has its session named", () 
   expect(line({ now: 1_000 + SENT_MS })).not.toContain("Docs")
 })
 
-test("a direct call says where the words go at first, then who is on it", () => {
-  const call = { mode: "direct", liveAt: 1_000, using: { engine: "Local", voice: "Aria" } } as const
+test("a call says where the words go at first, then who is on it", () => {
+  const call = { liveAt: 1_000, using: { engine: "Local", voice: "Aria" } } as const
   const line = (now: number, stage: Stage = "listening") => strip(call, stage, { now })?.detail
   expect(line(1_000)).toBe("What you say goes to this session")
   expect(line(1_000 + INTRO_MS)).toBe("Local · Aria")
   expect(line(1_000 + INTRO_MS, "speaking")).toBe("Speak to interrupt")
-  expect(strip({ ...call, queued: 1 }, "listening", { now: 60_000 })?.detail).toBe("Local · Aria · 1 queued")
+  expect(strip({ ...call, entries: queue(1) }, "listening", { now: 60_000 })?.detail).toBe("Local · Aria · 1 queued")
 })
 
 test("the answer to read again is the last one marked", () => {
@@ -391,22 +362,20 @@ test("the answer to read again is the last one marked", () => {
   expect(lastMarked([{ role: "user", messageId: "u", text: "🔊" }])).toBeUndefined()
 })
 
-test("a direct call names the voice that reads, not Grok", () => {
-  const direct = { mode: "direct", voice: "luna" } as const
-  expect(strip(direct, "speaking")?.title).toBe("Luna is reading")
-  expect(strip({ ...direct, muted: true })?.detail).toBe("Luna can't hear you")
-  expect(strip({ muted: true })?.detail).toBe("Grok can't hear you")
+test("a call names the voice that reads, not Grok", () => {
+  const call = { voice: "luna" } as const
+  expect(strip(call, "speaking")?.title).toBe("Luna is reading")
+  expect(strip({ ...call, muted: true })?.detail).toBe("Luna can't hear you")
   const answer: Entry = { id: "1", kind: "assistant", text: "Done.", arrivals: [], final: true, at: 0 }
   expect(transcriptItems([answer], t, "Luna")[0]).toMatchObject({ speaker: "Luna" })
-  expect(transcriptItems([answer], t)[0]).toMatchObject({ speaker: "Grok" })
 })
 
 test("left-out words pass by on the strip's one line, and keep their button in the transcript", () => {
   const left = { id: "draft_1", text: "中午吃什么？", at: 10_000 }
-  const shown = strip({ mode: "direct", leftOut: left }, "listening", { now: left.at + 1 })
+  const shown = strip({ leftOut: left }, "listening", { now: left.at + 1 })
   expect(shown).toMatchObject({ detail: left.text, tone: "neutral", important: false })
   expect(shown?.actions[0]).toBe("keep")
-  const after = strip({ mode: "direct", leftOut: left }, "listening", { now: left.at + LEFT_MS })
+  const after = strip({ leftOut: left }, "listening", { now: left.at + LEFT_MS })
   expect(after?.actions).not.toContain("keep")
 
   const entry = {
@@ -417,10 +386,10 @@ test("left-out words pass by on the strip's one line, and keep their button in t
     at: 0,
     keep: { callID: "call", id: "draft_1" },
   } as const
-  expect(transcriptItems([entry], t, undefined, "call")[0]).toMatchObject({ keep: "draft_1" })
+  expect(transcriptItems([entry], t, "Luna", "call")[0]).toMatchObject({ keep: "draft_1" })
   // Another call has its own names: it cannot send this.
-  expect(transcriptItems([entry], t, undefined, "next")[0]).not.toHaveProperty("keep")
-  expect(transcriptItems([entry], t)[0]).not.toHaveProperty("keep")
+  expect(transcriptItems([entry], t, "Luna", "next")[0]).not.toHaveProperty("keep")
+  expect(transcriptItems([entry], t, "Luna")[0]).not.toHaveProperty("keep")
 })
 
 test("an entry's menu offers edit and remove", () => {

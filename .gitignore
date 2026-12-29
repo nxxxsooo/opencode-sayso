@@ -2,6 +2,7 @@ node_modules/
 native/target/
 dist/
 npm/
+packages.tgz
 *.wav
 *.aiff
 .DS_Store

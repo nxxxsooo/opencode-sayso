@@ -333,7 +333,7 @@ socket.addEventListener("message", (message) => {
     const mine = asked > 0
     if (mine) asked--
     record({ ...event, mine })
-    // The model answering on its own is what direct mode must not pay for: stop it at once.
+    // The model answering on its own is what a call must not pay for: stop it at once.
     if (!mine) send({ type: "response.cancel" })
     return
   }

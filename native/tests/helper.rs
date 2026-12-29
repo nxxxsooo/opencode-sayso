@@ -33,6 +33,8 @@ struct Helper {
     child: Child,
     stdin: Option<ChildStdin>,
     events: mpsc::Receiver<(Instant, Value)>,
+    /// The id of the latest command.
+    sent: u64,
 }
 
 impl Helper {
@@ -57,13 +59,18 @@ impl Helper {
             child,
             stdin,
             events,
+            sent: 0,
         }
     }
 
-    fn send(&mut self, command: Value) {
+    /// Sends a command under an id of its own, and returns it.
+    fn send(&mut self, mut command: Value) -> u64 {
+        self.sent += 1;
+        command["id"] = self.sent.into();
         let stdin = self.stdin.as_mut().unwrap();
         writeln!(stdin, "{command}").unwrap();
         stdin.flush().unwrap();
+        self.sent
     }
 
     /// The next event of this type, skipping level reports and the like.
@@ -248,7 +255,7 @@ fn audio_flows_both_ways_and_an_interruption_cuts_playback() {
     let url = format!("ws://{}/", listener.local_addr().unwrap());
     let mut helper = Helper::spawn();
     let (_, ready) = helper.expect("ready");
-    assert_eq!(ready["protocol"], 2);
+    assert_eq!(ready["protocol"], 3);
     helper.send(
         json!({ "type": "start", "input": { "file": microphone }, "output": { "file": speaker } }),
     );
@@ -467,6 +474,20 @@ fn levels_tell_a_microphone_that_delivers_nothing_from_one_that_hears() {
 }
 
 #[test]
+fn a_line_that_is_no_command_is_answered_under_its_id() {
+    let mut helper = Helper::spawn();
+    helper.expect("ready");
+    let id = helper.send(json!({ "type": "sing" }));
+    let (_, error) = helper.events.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        (&error["type"], &error["id"]),
+        (&json!("error"), &json!(id))
+    );
+    let closing = helper.send(json!({ "type": "close" }));
+    assert_eq!(helper.expect("closed").1["id"], closing);
+}
+
+#[test]
 fn a_wrong_token_or_a_remote_relay_is_refused() {
     let directory = scratch("refused");
     let microphone = directory.join("microphone.wav");
@@ -478,14 +499,16 @@ fn a_wrong_token_or_a_remote_relay_is_refused() {
     helper.send(json!({ "type": "start", "input": { "file": microphone }, "output": "none" }));
     helper.expect("audio");
 
-    helper.send(json!({ "type": "connect", "url": "ws://192.0.2.1:9/", "token": TOKEN }));
+    let remote =
+        helper.send(json!({ "type": "connect", "url": "ws://192.0.2.1:9/", "token": TOKEN }));
     let (_, error) = helper.events.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(error["type"], "error");
+    assert_eq!(error["id"], remote);
     assert!(
         error["message"]
             .as_str()
             .unwrap()
-            .contains("must be on this machine")
+            .contains("has to be on 127.0.0.1")
     );
 
     helper.send(json!({ "type": "connect", "url": url, "token": "not-the-token" }));

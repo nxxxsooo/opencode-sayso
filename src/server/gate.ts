@@ -108,6 +108,7 @@ export function gated(
       if (!closed) vad.add(pcm, own)
     },
     busy: () => vad.open,
+    switched: () => vad.restart(),
     cut() {
       setTimeout(() => {
         if (!closed) vad.end()

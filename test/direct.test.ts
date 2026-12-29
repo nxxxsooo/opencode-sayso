@@ -103,6 +103,7 @@ function harness(
   const ends: string[] = []
   const read: string[] = []
   const replaying: (string | undefined)[] = []
+  const activity: string[] = []
   const previewed: string[] = []
   const created: Record<string, unknown>[] = []
   const removed: string[] = []
@@ -113,6 +114,8 @@ function harness(
     /** The server takes its time to say that it has the message; `release()` lets it. */
     slow: false,
     release: () => {},
+    /** The event that says it has the message never comes. */
+    unsaid: false,
     /** Why no session can be made. */
     uncreatable: undefined as string | undefined,
     /** A session's own times of when it was last busy and idle. */
@@ -148,6 +151,8 @@ function harness(
         if (state.refuse) throw new Error(state.refuse)
         prompts.push(input)
         const id = `inbox_${prompts.length}`
+        const item = { type: "user", delivery: input.delivery, payload: { text: input.text, metadata: input.metadata } }
+        if (!state.unsaid) direct.event("session.inbox.enqueued", { sessionID: input.sessionID, inboxID: id, item })
         if (state.slow) await new Promise<void>((resolve) => (state.release = resolve))
         return { id }
       },
@@ -185,7 +190,7 @@ function harness(
       subscribe: () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise<never>(() => undefined) }) }),
     },
   }
-  const direct = new Direct(
+  const direct: Direct = new Direct(
     ctx as never,
     {
       draft: ({ id, ...draft }) => {
@@ -193,7 +198,7 @@ function harness(
         drafts.push(draft)
       },
       task: (taskID, text, status) => tasks.push(`${taskID} ${status} ${text}`),
-      activity: () => undefined,
+      activity: (busy, label) => activity.push(`${busy} ${label ?? ""}`),
       read: (text, final) => {
         if (final) read.push(text)
       },
@@ -265,8 +270,15 @@ function harness(
     calls(name: string) {
       direct.event("session.tool.input.started", { sessionID, name })
     },
+    interrupted() {
+      direct.event("session.execution.interrupted", { sessionID })
+    },
     fails() {
       direct.event("session.execution.failed", { sessionID, error: { message: "boom" } })
+    },
+    /** He changes how a waiting message is delivered, in the client. */
+    turns(inbox: number, delivery: "steer" | "queue") {
+      direct.event("session.inbox.delivery.changed", { sessionID, inboxID: `inbox_${inbox}`, delivery })
     },
     cancels(inbox: number) {
       direct.event("session.inbox.cancelled", { sessionID, inboxID: `inbox_${inbox}` })
@@ -298,6 +310,7 @@ function harness(
     ends,
     read,
     replaying,
+    activity,
     previewed,
     created,
     removed,
@@ -336,7 +349,7 @@ describe("what the user says", () => {
     // It joins a run that is under way instead of waiting for its end.
     expect(prompt.delivery).toBe("steer")
     // What the model is told about it rides beside the words, not in them.
-    expect(prompt.metadata.saySo.call).toEqual({ transcript: [], direct: true, joined: false })
+    expect(prompt.metadata.saySo.call).toEqual({ direct: true, joined: false })
     expect(h.drafts.map((draft) => `${draft.state} ${draft.text}`)).toEqual([
       "speaking ",
       "holding ",
@@ -3472,5 +3485,494 @@ describe("a session renamed during the call", () => {
     h.session("ses_a").fails()
     await flush()
     expect(h.mouth.said[0].startsWith("登录页改版")).toBe(true)
+  })
+})
+
+/** A session in the middle of work, and a message said to it that waits its turn. */
+async function behind() {
+  const h = harness()
+  h.direct.follow("queue")
+  const s = h.session("ses_a")
+  s.starts()
+  await h.he.sends("顺便看一下 README。")
+  return { h, s }
+}
+
+describe("with the client's follow-up behaviour set to queue", () => {
+  test("a message is queued, and has joined nothing", async () => {
+    const { h } = await behind()
+    expect(h.prompts[0].delivery).toBe("queue")
+    expect(h.prompts[0].metadata.saySo.call.joined).toBe(false)
+    expect(h.tasks.at(-1)).toStartWith("task_1 queued")
+  })
+
+  test("the setting that stands as the message goes out is the one used", async () => {
+    const h = harness()
+    h.he.says("帮我跑一遍测试。")
+    h.direct.follow("queue")
+    h.clock.advance(SENTENCE.hold)
+    await flush()
+    h.direct.follow("steer")
+    await h.he.sends("再跑一遍。")
+    expect(h.prompts.map((prompt) => prompt.delivery)).toEqual(["queue", "steer"])
+  })
+
+  test("its answer is read when its turn comes, after that of the work before it", async () => {
+    const { h, s } = await behind()
+    s.writes("重构完成了。")
+    await flush()
+    expect(h.mouth.said).toEqual([])
+    s.reads(1)
+    s.writes("🔊 README 没问题。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toEqual(["README 没问题。"])
+    expect(h.tasks.at(-1)).toStartWith("task_1 done")
+  })
+
+  test("the answer of the spoken message before it is read, and that message is done", async () => {
+    const h = harness()
+    h.direct.follow("queue")
+    await working(h, "重构登录模块。")
+    const s = h.session("ses_a")
+    await h.he.sends("再看一下 README。")
+    s.writes("重构完成了。")
+    s.reads(2)
+    await flush()
+    expect(h.mouth.said).toEqual(["重构完成了。"])
+    expect(h.tasks).toContain("task_1 done 重构登录模块。")
+    h.mouth.finish()
+    s.writes("README 没问题。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toEqual(["重构完成了。", "README 没问题。"])
+    expect(h.tasks.at(-1)).toStartWith("task_2 done")
+  })
+
+  test("the answer to what he typed is read before a queued message is taken up", async () => {
+    const h = harness()
+    h.direct.follow("queue")
+    const s = h.session("ses_a")
+    s.starts()
+    s.types()
+    await h.he.sends("再看一下 README。")
+    s.writes("跑完了。")
+    s.reads(1)
+    await flush()
+    expect(h.mouth.said).toEqual(["跑完了。"])
+  })
+
+  test("its answer is read after he has gone to another session", async () => {
+    const { h, s } = await behind()
+    h.direct.screen({ sessionID: "ses_b" })
+    s.reads(1)
+    s.writes("🔊 README 没问题。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toHaveLength(1)
+    expect(h.mouth.said[0]).toContain("修登录页")
+    expect(h.mouth.said[0]).toContain("README 没问题。")
+  })
+
+  test("a permission the work before it asks for is left to the screen", async () => {
+    const { h, s } = await behind()
+    await s.asks("per_1", "edit", ["a.ts"])
+    expect(h.mouth.said).toEqual([])
+  })
+
+  for (const end of ["interrupted", "failed"] as const)
+    test(`a run that is ${end} before its turn leaves it waiting`, async () => {
+      const { h, s } = await behind()
+      h.direct.event(`session.execution.${end}`, { sessionID: "ses_a" })
+      await flush()
+      expect(h.tasks.at(-1)).toStartWith("task_1 queued")
+      expect(h.mouth.said).toEqual([])
+      s.starts()
+      s.reads(1)
+      s.writes("🔊 README 没问题。")
+      await flush()
+      expect(h.mouth.said).toEqual(["README 没问题。"])
+    })
+
+  test("saying stop leaves it in the queue", async () => {
+    const { h } = await behind()
+    await h.he.sends("停。")
+    expect(h.interrupts).toEqual(["ses_a"])
+    expect(h.tasks.at(-1)).toStartWith("task_1 queued")
+  })
+
+  test("cancelled in the client it is cancelled, and was never shown as worked on", async () => {
+    const { h, s } = await behind()
+    s.calls("bash")
+    s.cancels(1)
+    expect(h.tasks.at(-1)).toStartWith("task_1 cancelled")
+    expect(h.activity).toEqual([])
+  })
+
+  test("turned to steer in the client it is part of the work under way", async () => {
+    const { h, s } = await behind()
+    s.turns(1, "steer")
+    await s.asks("per_1", "edit", ["a.ts"])
+    expect(h.mouth.said).toHaveLength(1)
+  })
+
+  test("steered and then queued in the client it waits its turn", async () => {
+    const h = harness()
+    const s = h.session("ses_a")
+    s.starts()
+    await h.he.sends("顺便看一下 README。")
+    s.turns(1, "queue")
+    s.fails()
+    expect(h.tasks.at(-1)).toStartWith("task_1 queued")
+  })
+})
+
+const queueing = () => {
+  const h = harness()
+  h.direct.follow("queue")
+  return { h, s: h.session("ses_a") }
+}
+
+describe("a queued message whose prompt is slow to return", () => {
+  test("has its answer read once when its turn ends, and the next one's too", async () => {
+    const { h, s } = queueing()
+    h.state.slow = true
+    await h.he.sends("第一个问题。")
+    const release = h.state.release
+    h.state.slow = false
+    s.starts()
+    s.reads(1)
+    s.writes("甲。")
+    await h.he.sends("第二个问题。")
+    s.reads(2)
+    await flush()
+    expect(h.mouth.said).toEqual(["甲。"])
+    h.mouth.finish()
+    s.writes("乙。")
+    s.succeeds()
+    await flush()
+    h.mouth.finish()
+    s.starts()
+    s.succeeds()
+    release()
+    await flush()
+    expect(h.mouth.said).toEqual(["甲。", "乙。"])
+    expect(h.tasks.filter((task) => task.includes("done"))).toHaveLength(2)
+  })
+
+  test("stays queued when the work before it is stopped by voice", async () => {
+    const { h, s } = queueing()
+    s.starts()
+    h.state.slow = true
+    await h.he.sends("顺便看一下 README。")
+    await h.he.sends("停。")
+    h.direct.event("session.execution.interrupted", { sessionID: "ses_a" })
+    h.state.release()
+    await flush()
+    expect(h.tasks.at(-1)).toStartWith("task_1 queued")
+    expect(h.activity.at(-1) ?? "false").toStartWith("false")
+    s.starts()
+    s.reads(1)
+    s.writes("🔊 README 没问题。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toEqual(["README 没问题。"])
+    expect(h.tasks.at(-1)).toStartWith("task_1 done")
+  })
+
+  test("is failed with a run of its own that fails before reading it", async () => {
+    const { h, s } = queueing()
+    h.state.slow = true
+    await h.he.sends("帮我跑一遍测试。")
+    s.starts()
+    s.fails()
+    h.state.release()
+    await flush()
+    expect(h.tasks.at(-1)).toStartWith("task_1 failed")
+    expect(h.mouth.said).toEqual(["会话出错了，详情在屏幕上。"])
+  })
+})
+
+/** Nothing has said that it works, and the look at it has not either. */
+async function beganLate() {
+  const h = harness()
+  h.direct.follow("queue")
+  await h.he.sends("顺便看一下 README。")
+  return { h, s: h.session("ses_a") }
+}
+
+describe("a call begun while the session was already working", () => {
+  test("does not put that work's permission request by voice", async () => {
+    const { h, s } = await beganLate()
+    await s.asks("per_1", "edit", ["a.ts"])
+    expect(h.mouth.said).toEqual([])
+  })
+
+  test("leaves the message queued when that work fails, and reads its answer", async () => {
+    const { h, s } = await beganLate()
+    s.fails()
+    await flush()
+    expect(h.tasks.at(-1)).toStartWith("task_1 queued")
+    s.starts()
+    s.reads(1)
+    s.writes("README 没问题。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toEqual(["README 没问题。"])
+  })
+})
+
+test("two turns of one run with the same answer are each read", async () => {
+  const h = harness()
+  h.direct.follow("queue")
+  await working(h, "重构登录模块。")
+  const s = h.session("ses_a")
+  await h.he.sends("再看一下 README。")
+  s.writes("Done.")
+  s.reads(2)
+  await flush()
+  h.mouth.finish()
+  s.writes("Done.")
+  s.succeeds()
+  await flush()
+  expect(h.mouth.said).toEqual(["Done.", "Done."])
+})
+
+describe("a message cancelled while another session works on one", () => {
+  for (const followUp of ["queue", "steer"] as const)
+    test(`leaves that work shown, sent to ${followUp}`, async () => {
+      const h = harness()
+      h.direct.follow(followUp)
+      h.session("ses_a").starts()
+      await h.he.sends("顺便看一下 README。")
+      h.direct.screen({ sessionID: "ses_b" })
+      await working(h, "写一下文档。", "ses_b")
+      h.session("ses_b").calls("bash")
+      h.session("ses_a").cancels(1)
+      expect(h.activity.at(-1)).toStartWith("true")
+    })
+})
+
+test("a steered message cancelled in the client changes nothing of what is shown", async () => {
+  const h = harness()
+  h.session("ses_a").starts()
+  await h.he.sends("顺便看一下 README。")
+  const shown = h.activity.length
+  h.session("ses_a").cancels(1)
+  expect(h.activity).toHaveLength(shown)
+})
+
+const answered = async () => {
+  const h = harness()
+  await working(h, "跑一下测试。")
+  const s = h.session("ses_a")
+  s.writes("测试全过了。")
+  return { h, s }
+}
+
+describe("a message left in the queue by an earlier call", () => {
+  test("ends the turn before it when it is taken up, and its own answer is not read as that one's", async () => {
+    const { h, s } = await answered()
+    s.takes("left_1")
+    s.writes("README 没问题。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toEqual(["测试全过了。"])
+    expect(h.tasks.at(-1)).toStartWith("task_1 done")
+  })
+
+  test("is told from background work, which goes on with the same turn", async () => {
+    const { h, s } = await answered()
+    s.enqueues("synthetic_1", { type: "synthetic" })
+    s.takes("synthetic_1")
+    s.writes("后台也跑完了。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toEqual(["后台也跑完了。"])
+  })
+
+  test("is part of the turn once it is turned to steer in the client", async () => {
+    const { h, s } = await answered()
+    h.direct.event("session.inbox.delivery.changed", { sessionID: "ses_a", inboxID: "left_1", delivery: "steer" })
+    s.takes("left_1")
+    s.writes("两件事都做完了。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toEqual(["两件事都做完了。"])
+  })
+
+  test("does not end a turn that is still in the middle of its work", async () => {
+    const { h, s } = await answered()
+    s.calls("bash")
+    s.takes("left_1")
+    s.writes("现在真的全过了。")
+    s.succeeds()
+    await flush()
+    expect(h.mouth.said).toEqual(["现在真的全过了。"])
+  })
+})
+
+test("a message whose arrival was never reported has its answer read all the same", async () => {
+  const h = harness()
+  const s = h.session("ses_a")
+  h.state.unsaid = true
+  h.state.slow = true
+  await h.he.sends("跑一下测试。")
+  s.starts()
+  s.reads(1)
+  s.writes("测试全过了。")
+  s.succeeds()
+  h.state.release()
+  await flush()
+  expect(h.mouth.said).toEqual(["测试全过了。"])
+  expect(h.tasks.at(-1)).toStartWith("task_1 done")
+})
+
+describe("a run that fails before it read anything", () => {
+  test("is not a queued message's when one he typed was ahead of it", async () => {
+    const { h, s } = queueing()
+    s.enqueues("typed_1")
+    await h.he.sends("顺便看一下 README。")
+    s.starts()
+    s.fails()
+    await flush()
+    expect(h.tasks.at(-1)).toStartWith("task_1 queued")
+  })
+
+  test("is the first message's, also when another was queued since", async () => {
+    const { h, s } = queueing()
+    await h.he.sends("第一个问题。")
+    s.starts()
+    await h.he.sends("第二个问题。")
+    s.fails()
+    await flush()
+    expect(h.tasks.filter((task) => task.includes("failed"))).toEqual(["task_1 failed 第一个问题。"])
+    expect(h.tasks.findLast((task) => task.startsWith("task_2"))).toStartWith("task_2 queued")
+  })
+
+  for (const end of ["failed", "interrupted"] as const)
+    test(`and the message is taken up after all, once ${end}: its answer is read`, async () => {
+      const { h, s } = queueing()
+      await h.he.sends("第一个问题。")
+      s.starts()
+      h.direct.event(`session.execution.${end}`, { sessionID: "ses_a" })
+      await flush()
+      h.mouth.finish()
+      s.starts()
+      s.reads(1)
+      s.writes("甲。")
+      s.succeeds()
+      await flush()
+      expect(h.mouth.said.at(-1)).toBe("甲。")
+      expect(h.tasks.at(-1)).toStartWith("task_1 done")
+    })
+})
+
+describe("a permission question given up to the screen", () => {
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- of these tests only
+  const givenUp = async () => {
+    const h = await heardPermission()
+    for (let answer = 0; answer < DIRECT.unclear; answer++) {
+      h.he.says("等一下再说。")
+      // oxlint-disable-next-line no-await-in-loop -- one after another
+      await flush()
+      h.mouth.finish()
+      // oxlint-disable-next-line no-await-in-loop
+      await flush()
+    }
+    expect(h.mouth.said.at(-1)).toBe(line("onScreen", "zh"))
+    return h
+  }
+
+  test.each(["允许一次。", "可以。", "拒绝。"])(
+    "takes a bare %s after it for the screen, not the session",
+    async (bare) => {
+      const h = await givenUp()
+      await h.he.sends(bare)
+      expect(h.replies).toEqual([])
+      expect(h.prompts).toHaveLength(1)
+      expect(h.drafts.at(-1)).toMatchObject({ state: "dropped", reason: "screen", text: bare })
+    },
+  )
+
+  test("is not asked again by another voice", async () => {
+    const h = await givenUp()
+    const next = new FakeMouth()
+    h.direct.dropped()
+    h.direct.attach(next)
+    h.direct.reask()
+    await flush()
+    expect(next.said).toEqual([])
+  })
+
+  test("holds nothing back once it is settled", async () => {
+    const h = await givenUp()
+    h.direct.event("permission.replied", { sessionID: "ses_a", requestID: "per_1" })
+    await h.he.sends("可以。")
+    expect(h.sent().at(-1)).toBe("ses_a: 可以。")
+  })
+})
+
+describe("a call that is only finishing a reading", () => {
+  const asks: [string, (h: ReturnType<typeof harness>) => void][] = [
+    ["a voice to be tried", (h) => h.direct.preview("mia", "试听。", "p")],
+    ["another answer read again", (h) => h.direct.replay("ses_a", "msg_2", ["别的。"])],
+  ]
+  test.each(asks)("takes no %s, and ends", async (_, ask) => {
+    const h = readingPieces()
+    await flush()
+    expect(h.direct.wind(h.over)).toBe(true)
+    ask(h)
+    for (let piece = 0; piece < 3 && h.mouth.busy; piece++) {
+      h.mouth.finish()
+      // oxlint-disable-next-line no-await-in-loop -- one after another
+      await flush()
+    }
+    expect(h.mouth.said).toEqual(["第一段。", "第二段。"])
+    expect(h.done()).toBe(1)
+  })
+})
+
+describe("the strip once nothing of theirs is being worked on", () => {
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- of these tests only
+  const atWork = async (followUp: "steer" | "queue" = "steer") => {
+    const h = harness()
+    h.direct.follow(followUp)
+    await working(h)
+    h.session("ses_a").calls("bash")
+    expect(h.activity.at(-1)).toStartWith("true")
+    return h
+  }
+
+  test("is cleared when a steered message is cancelled", async () => {
+    const h = await atWork()
+    h.session("ses_a").cancels(1)
+    expect(h.activity.at(-1)).toBe("false ")
+  })
+
+  test('is cleared when they say "stop"', async () => {
+    const h = await atWork()
+    h.he.says("停止。")
+    await flush()
+    expect(h.interrupts).toEqual(["ses_a"])
+    h.session("ses_a").interrupted()
+    expect(h.activity.at(-1)).toBe("false ")
+  })
+
+  test("is cleared though a message still waits in the queue", async () => {
+    const h = await atWork()
+    h.direct.follow("queue")
+    await h.he.sends("然后看一下 README。")
+    h.session("ses_a").cancels(1)
+    expect(h.activity.at(-1)).toBe("false ")
+  })
+
+  test("shows no tools of a run that a message only waits behind", async () => {
+    const h = harness()
+    h.direct.follow("queue")
+    h.session("ses_a").starts()
+    await h.he.sends("顺便看一下 README。")
+    h.session("ses_a").calls("bash")
+    expect(h.activity).toEqual([])
   })
 })

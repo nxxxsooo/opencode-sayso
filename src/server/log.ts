@@ -1,52 +1,73 @@
+/**
+ * What the plugin keeps on this machine to say afterwards what happened. A call's log holds the
+ * words of both sides, so it and the folders around it are the user's alone to read.
+ */
 import { appendFile, chmod, mkdir, readdir } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
-export function stateDirectory() {
-  const base =
-    process.env.XDG_STATE_HOME ??
-    (process.platform === "win32"
-      ? (process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"))
-      : path.join(os.homedir(), ".local", "state"))
-  return path.join(base, "opencode-sayso")
+const FOLDER = 0o700
+const FILE = 0o600
+
+/** Where programs keep state for a user here: the XDG folder where one is named, on any system. */
+function userState() {
+  const { XDG_STATE_HOME, LOCALAPPDATA } = process.env
+  if (XDG_STATE_HOME !== undefined) return XDG_STATE_HOME
+  if (process.platform !== "win32") return path.join(os.homedir(), ".local", "state")
+  return LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local")
 }
 
-const only = (file: string, mode: number) => chmod(file, mode).catch(() => undefined)
+export const stateDirectory = () => path.join(userState(), "opencode-sayso")
 
-/** The logs hold what was said: those written before are made the user's alone to read. */
+const callsDirectory = () => path.join(stateDirectory(), "calls")
+
+/** Closes to others what was written before the logs were written closed. */
 export async function securePastLogs() {
-  const root = stateDirectory()
-  const calls = path.join(root, "calls")
-  const files = await readdir(calls).catch(() => [])
-  await Promise.all([
-    only(root, 0o700),
-    only(calls, 0o700),
-    ...files.map((file) => only(path.join(calls, file), 0o600)),
-  ])
+  const calls = callsDirectory()
+  const names = await readdir(calls).catch(() => [])
+  const kept = [
+    [stateDirectory(), FOLDER],
+    [calls, FOLDER],
+    ...names.map((name) => [path.join(calls, name), FILE] as const),
+  ] as const
+  // One that is not there, or is another's, is left as it is.
+  await Promise.allSettled(kept.map(([file, mode]) => chmod(file, mode)))
 }
 
 /**
- * Local JSONL record of one call: what the voice model heard and said, which tools it
- * called, and what the coding session did. Used to tell transcription problems
- * apart from reasoning problems. Stored only on this machine; disable with `log: false`.
+ * One call's log: a JSON object to a line, each with the time it was written. It is for telling
+ * what was misheard from what was misunderstood. The `log: false` option keeps none.
  */
 export class CallLog {
   readonly file: string
-  private queue: Promise<void> = Promise.resolve()
+  /** Lines not yet in the file. */
+  private waiting = ""
+  private writing = false
 
   constructor(callID: string) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-")
-    this.file = path.join(stateDirectory(), "calls", `${stamp}-${callID}.jsonl`)
+    const started = new Date().toISOString().replace(/[:.]/g, "-")
+    this.file = path.join(callsDirectory(), `${started}-${callID}.jsonl`)
   }
 
+  /** Takes an entry without waiting for the disk; the file has them in the order they came. */
   write(entry: Record<string, unknown>) {
-    const line = `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`
-    // Writes are chained so lines stay in order; a failed write never breaks the call.
-    this.queue = this.queue.then(() => this.append(line)).catch(() => undefined)
+    this.waiting += `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`
+    if (!this.writing) void this.drain()
   }
 
-  private async append(line: string) {
-    await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 })
-    await appendFile(this.file, line, { mode: 0o600 })
+  /** Writes until nothing waits. What cannot be written is lost, and the call goes on. */
+  private async drain() {
+    this.writing = true
+    while (this.waiting) {
+      const lines = this.waiting
+      this.waiting = ""
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- one write after another keeps their order
+        await mkdir(path.dirname(this.file), { recursive: true, mode: FOLDER })
+        // oxlint-disable-next-line no-await-in-loop
+        await appendFile(this.file, lines, { mode: FILE })
+      } catch {}
+    }
+    this.writing = false
   }
 }

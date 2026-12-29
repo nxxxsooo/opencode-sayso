@@ -1,83 +1,82 @@
+/** The audio helper as the terminal runs it: a child process found beside the plugin. */
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
 
 import type { FileSink } from "bun"
 
-import { HelperLink, type HelperCallbacks } from "../../gui/call/helper"
+import { HelperLink, type HelperListener } from "../../gui/call/helper"
 import type { Timers } from "../../gui/call/timers"
 import pkg from "../../package.json" with { type: "json" }
 
-export type { HelperCallbacks, HelperEvent } from "../../gui/call/helper"
+export type { HelperListener, HelperEvent } from "../../gui/call/helper"
 
 export const BINARY_NAME = "opencode-sayso-host"
-const BINARY = process.platform === "win32" ? `${BINARY_NAME}.exe` : BINARY_NAME
-const ROOT = path.resolve(import.meta.dir, "../..")
+const FILE = `${BINARY_NAME}${process.platform === "win32" ? ".exe" : ""}`
+const ROOT = path.join(import.meta.dir, "..", "..")
 
 /** The npm package that brings the prebuilt helper for a platform. */
-export const helperPackage = (platform: string = process.platform, arch: string = process.arch) =>
-  `${pkg.name}-${platform}-${arch}`
+export function helperPackage(platform: string = process.platform, arch: string = process.arch) {
+  return [pkg.name, platform, arch].join("-")
+}
 
-/** The one npm installed beside the plugin, if it did. */
-function installed() {
+/** Where npm put the helper's package, if it installed one. */
+function packaged() {
   try {
-    const manifest = createRequire(path.join(ROOT, "package.json")).resolve(`${helperPackage()}/package.json`)
-    return path.join(path.dirname(manifest), "bin", BINARY)
+    const resolve = createRequire(path.join(ROOT, "package.json")).resolve
+    return path.join(resolve(`${helperPackage()}/package.json`), "..", "bin", FILE)
   } catch {
     return undefined
   }
 }
 
-/** The helper built in this checkout, else the installed one; OPENCODE_SAYSO_HOST overrides both. */
+/** OPENCODE_SAYSO_HOST if it is set; else the one built in this checkout, else the installed one. */
 export function findHelper(): string {
   const named = process.env.OPENCODE_SAYSO_HOST
-  const built = path.join(ROOT, "native", "target", "release", BINARY)
-  const found = (named ? [named] : [built, installed()]).find((binary) => binary && existsSync(binary))
-  if (!found)
-    throw new Error(
-      `There is no audio helper for ${process.platform}-${process.arch}. Install the plugin again, or run "cargo build --release" in ${path.join(ROOT, "native")}.`,
-    )
-  return found
+  const places = named ? [named] : [path.join(ROOT, "native", "target", "release", FILE), packaged()]
+  for (const place of places) if (place && existsSync(place)) return place
+  throw new Error(
+    `There is no audio helper here (${process.platform}-${process.arch}). To get one, install the plugin again, or run "cargo build --release" in ${path.join(ROOT, "native")}.`,
+  )
 }
 
 export const timers: Timers = {
-  now: () => Date.now(),
+  now: Date.now,
   after(ms, run) {
-    const timer = setTimeout(run, ms)
-    return () => clearTimeout(timer)
+    const id = setTimeout(run, ms)
+    return () => clearTimeout(id)
   },
   every(ms, run) {
-    const timer = setInterval(run, ms)
-    return () => clearInterval(timer)
+    const id = setInterval(run, ms)
+    return () => clearInterval(id)
   },
 }
 
-async function read(stream: ReadableStream<Uint8Array>, take: (text: string) => void) {
+async function pipe(stream: ReadableStream<Uint8Array>, take: (text: string) => void) {
+  // A character may arrive split between two chunks.
   const decoder = new TextDecoder()
   for await (const chunk of stream) take(decoder.decode(chunk, { stream: true }))
 }
 
-/** A opencode-sayso-host started from this process. */
 export class HelperProcess extends HelperLink {
-  constructor(binary: string, callbacks: HelperCallbacks = {}) {
-    super(callbacks, timers)
+  constructor(binary: string, listener: HelperListener = {}) {
+    super(listener, timers)
     const child = Bun.spawn([binary], {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, RUST_BACKTRACE: "0" },
     })
+    const stdin = child.stdin as FileSink
     this.attach({
-      write(line) {
-        const stdin = child.stdin as FileSink
+      write: (line) => {
         stdin.write(line)
         stdin.flush()
       },
       kill: () => child.kill(),
     })
-    const output = read(child.stdout, (text) => this.output(text))
-    const errors = read(child.stderr, (text) => this.errors(text))
-    // Everything it wrote is read before its exit is reported.
-    void Promise.allSettled([child.exited, output, errors]).then(() => this.exit(child.exitCode))
+    const drained = [pipe(child.stdout, (text) => this.output(text)), pipe(child.stderr, (text) => this.errors(text))]
+    // Its exit is reported once everything it wrote has been read.
+    void Promise.allSettled([child.exited, ...drained]).then(() => this.exit(child.exitCode))
   }
 }

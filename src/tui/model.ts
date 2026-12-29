@@ -1,24 +1,24 @@
+/** The model chosen in the terminal, carried over to the session a call speaks to. */
 import type { Plugin } from "@opencode/plugin/tui"
 
-type Context = Plugin.Context
-export type CallModel = Parameters<Context["client"]["session"]["switchModel"]>[0]["model"]
+export type CallModel = Parameters<Plugin.Context["client"]["session"]["switchModel"]>[0]["model"]
 
-/** Copy the selection before navigating or waiting for a session to be created. */
-export function callModel(context: Pick<Context, "ui">): CallModel | undefined {
-  const selected = context.ui.model.current()
-  if (!selected) return undefined
-  return {
-    providerID: selected.providerID,
-    id: selected.modelID,
-    ...(selected.variant ? { variant: selected.variant } : {}),
-  }
+export function callModel({ ui }: Pick<Plugin.Context, "ui">): CallModel | undefined {
+  const chosen = ui.model.current()
+  return (
+    chosen && {
+      providerID: chosen.providerID,
+      id: chosen.modelID,
+      ...(chosen.variant && { variant: chosen.variant }),
+    }
+  )
 }
 
-/** Persist the captured selection before voice can enqueue a prompt without a model. */
-export async function syncCallModel(context: Pick<Context, "client">, sessionID: string, model: CallModel | undefined) {
-  if (!model) return
-  await context.client.session.switchModel({
-    sessionID,
-    model,
-  })
+/** Saved on the session before the call, so that no spoken message runs on another model. */
+export async function syncCallModel(
+  { client }: Pick<Plugin.Context, "client">,
+  sessionID: string,
+  model: CallModel | undefined,
+) {
+  if (model) await client.session.switchModel({ sessionID, model })
 }

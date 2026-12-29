@@ -235,3 +235,48 @@ describe("hanging up while something is being read", () => {
     f.helper.close()
   })
 })
+
+test("a helper that has gone over to another microphone ends the stretch under way", async () => {
+  const f = await speaking()
+  let switched = 0
+  f.first.up.switched = () => switched++
+  f.helper.send('{"type":"microphone"}')
+  await eventually(() => switched === 1)
+  f.call.end()
+  f.helper.close()
+})
+
+test("the call log says how long the helper took to link and then to send the microphone", async () => {
+  const entries: Record<string, unknown>[] = []
+  let held: DirectCall | undefined
+  const { call, relay } = openDirect({
+    ctx: {
+      session: { get: async () => ({ title: "修登录页", time: {} }) },
+      event: {
+        subscribe: () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise<never>(() => {}) }) }),
+      },
+    } as never,
+    callID: "call",
+    first: upstream().up,
+    redial: async () => upstream().up,
+    scrub: (message) => message,
+    hold: 1_000,
+    level: 0.01,
+    polish: () => undefined,
+    emit: () => {},
+    log: { write: (entry: Record<string, unknown>) => void entries.push(entry) } as never,
+    holds: (each) => held === each,
+    release: () => (held = undefined),
+  })
+  held = call
+  const helper = new WebSocket(relay.url, { headers: { Authorization: `Bearer ${relay.token}` } } as never)
+  await new Promise((resolve) => helper.addEventListener("open", resolve))
+  helper.send(new Uint8Array(960))
+  helper.send(new Uint8Array(960))
+  await eventually(() => entries.some((entry) => entry.type === "first-audio"))
+  call.end()
+  helper.close()
+  const timed = entries.filter((entry) => entry.type === "linked" || entry.type === "first-audio")
+  expect(timed.map((entry) => entry.type)).toEqual(["linked", "first-audio"])
+  expect(timed.every((entry) => (entry.milliseconds as number) >= 0)).toBe(true)
+})

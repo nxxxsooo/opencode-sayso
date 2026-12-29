@@ -3,7 +3,7 @@
  * audio helper, opened as for a call, and the server part keeps the voice of them as numbers.
  */
 import { SETTINGS_PAGE } from "../page"
-import { describeError, type CallHost, type Location } from "./core"
+import { describeError, describeHelperError, type CallHost, type Location } from "./core"
 import type { HelperLink } from "./helper"
 
 /** How long a reading is recorded at most, in seconds. It is saved only when he says he has read it. */
@@ -171,18 +171,19 @@ export class Enrol {
         return this.changed()
       }
       const helper = this.host.helper({
-        onEvent: (event) => {
+        event: (event) => {
           if (this.helper !== helper) return
           // Its link to the server is gone: a call began somewhere, or the server let go.
           if (event.type === "disconnected") {
             this.cancel()
             void this.sayIfCalled()
           }
-          if (event.type === "error") this.fail(String(event.message))
+          // A command that is refused fails where it was asked for.
+          if (event.type === "error" && event.id === undefined) this.fail(String(event.message))
         },
-        onExit: (code, stderr) => {
+        ended: (_code, detail) => {
           if (this.helper !== helper) return
-          this.fail(this.host.text("helperStopped", { detail: stderr.trim().split("\n").pop() || `exit code ${code}` }))
+          this.fail(this.host.text("helperStopped", { detail }))
         },
       })
       this.helper = helper
@@ -217,7 +218,7 @@ export class Enrol {
       this.changed()
     } catch (error) {
       if (attempt !== this.attempt) return
-      this.fail(describeError(error))
+      this.fail(describeHelperError(this.host.text, error))
       // The link is refused when a call has taken the reading meanwhile.
       void this.sayIfCalled()
     }
@@ -368,7 +369,7 @@ export class Enrol {
     const helper = this.helper
     this.helper = undefined
     if (now) helper?.kill()
-    else void helper?.close().catch(() => helper.kill())
+    else void helper?.close()
   }
 
   /** One of the states a reading goes through, for a picture of it. */

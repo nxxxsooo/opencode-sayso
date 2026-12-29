@@ -1,5 +1,5 @@
 /**
- * The two things direct mode needs from a speech service, and nothing of how it provides
+ * The two things a call needs from a speech service, and nothing of how it provides
  * them: ears that take down what the user says, and a mouth that says a text as it is
  * written. Today both are one realtime connection to Grok (`wire.ts`); separate
  * speech-to-text and text-to-speech services can take their place behind the same two

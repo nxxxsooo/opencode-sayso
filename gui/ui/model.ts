@@ -2,7 +2,7 @@
  * What each view shows for a call state, as plain data: no host nodes, so it can be tested
  * outside the app.
  */
-import { onLocal } from "../call/core"
+import { audible, connecting, onLocal, queuedTasks } from "../call/core"
 import type { CallState, Entry, Stage, TaskStatus } from "../call/core"
 import { fallbackText } from "../settings"
 import { VOICES, voiceName } from "../voices"
@@ -44,13 +44,11 @@ const buttonState = (kind: ButtonKind, label: string, help = label, disabled = f
   disabled,
 })
 
-/** `elsewhere` is the title of the call's session, when it is not the composer's own. */
-export function buttonView(state: CallState, can: CanCall, t: Translate, elsewhere?: string) {
+export function buttonView(state: CallState, can: CanCall, t: Translate) {
   // A call that is connecting again is a call: the button ends it, it does not cancel a start.
-  if (state.phase === "connecting")
-    return buttonState("connecting", t(state.reconnecting ? "ui.hangUpHelp" : "ui.cancelConnecting"))
-  if (state.phase === "live")
-    return buttonState("live", elsewhere ? t("ui.hangUpElsewhere", { session: elsewhere }) : t("ui.hangUpHelp"))
+  if (state.phase === "connecting") return buttonState("connecting", t("ui.cancelConnecting"))
+  if (state.phase === "reconnecting") return buttonState("connecting", t("ui.hangUpHelp"))
+  if (audible(state)) return buttonState("live", t("ui.hangUpHelp"))
   if (state.phase === "closing") return buttonState("closing", t("ui.ending"), t("ui.ending"), true)
   if (!can.ok) {
     const label = t("ui.unavailable", { reason: can.reason })
@@ -59,7 +57,7 @@ export function buttonView(state: CallState, can: CanCall, t: Translate, elsewhe
   return buttonState("idle", t("ui.start"))
 }
 
-/** The server's activity labels (`toolLabel` and the voice tools), by catalog key. */
+/** The server's activity labels (`toolLabel` and the start and thinking of a run), by catalog key. */
 export const ACTIVITIES: Record<string, string> = {
   working: "ui.activity.working",
   thinking: "ui.activity.thinking",
@@ -75,12 +73,6 @@ export const ACTIVITIES: Record<string, string> = {
   "working with a subagent": "ui.activity.subagent",
   "updating its plan": "ui.activity.planning",
   "loading a skill": "ui.activity.skill",
-  "handing work to OpenCode": "ui.activity.handing",
-  "checking on OpenCode": "ui.activity.checking",
-  "reading the session": "ui.activity.readingSession",
-  "stopping OpenCode": "ui.activity.stopping",
-  "checking permissions": "ui.activity.permissions",
-  "ending the call": "ui.activity.hangingUp",
 }
 
 export function activityText(label: string, t: Translate) {
@@ -91,7 +83,6 @@ export function activityText(label: string, t: Translate) {
 export type StripAction =
   | "meeting"
   | "keep"
-  | "goToCall"
   | "send"
   | "discard"
   | "stop"
@@ -122,7 +113,7 @@ export interface StripView {
   actions: StripAction[]
 }
 
-/** How long a direct call says where the words go, before the second line names who is on it. */
+/** How long a call says where the words go, before the second line names who is on it. */
 export const INTRO_MS = 6_000
 
 /** How long the strip shows words that were left out; the transcript keeps them. */
@@ -157,24 +148,19 @@ export interface StripInput {
   t: Translate
 }
 
-/** The name of the voice that reads on a direct call: on the local engine, never one of Grok's. */
+/** The name of the voice that reads: on the local engine, never one of Grok's. */
 export const readerName = (state: CallState, chosen: string = VOICES[0]) =>
   onLocal(state) ? (state.using?.voice ?? state.voice ?? "") : voiceName(state.voice ?? chosen)
 
 export function stripView(input: StripInput): StripView | null {
   const { state, stage, t } = input
   if (state.phase === "idle" || (state.phase === "error" && input.dismissed)) return null
-  // A direct call belongs to whichever session is on screen: it is never somewhere else.
-  const direct = state.mode === "direct"
-  const elsewhere = !direct && !!state.sessionID && state.sessionID !== input.sessionID
-  const where = elsewhere ? t("ui.elsewhere", { session: input.sessionTitle || t("ui.otherSession") }) : undefined
-  const go: StripAction[] = elsewhere ? ["goToCall"] : []
   const view = (part: Partial<StripView> & { title: string }): StripView => ({
     tone: "neutral",
     indicator: "flat",
     important: false,
     muted: state.muted,
-    actions: go,
+    actions: [],
     ...part,
   })
 
@@ -186,7 +172,6 @@ export function stripView(input: StripInput): StripView | null {
       detail: state.error,
       important: true,
       actions: [
-        ...go,
         ...(input.can.ok ? (["retry"] as const) : []),
         ...(input.offerEngine ? (["settings"] as const) : []),
         "transcript",
@@ -194,27 +179,27 @@ export function stripView(input: StripInput): StripView | null {
       ],
     })
   }
-  if (state.phase === "closing") return view({ indicator: "busy", title: t("ui.ending"), detail: where, actions: go })
+  if (state.phase === "closing") return view({ indicator: "busy", title: t("ui.ending") })
   // The way to a meeting is first, so that no other button moves as it comes and goes, and it
   // is left out while words are on their way, which then have its room.
   const meeting: StripAction[] = input.switchable && !state.draft ? ["meeting"] : []
-  if (state.hungUp)
+  if (state.phase === "reading")
     return view({
       indicator: "voice",
       title: t("ui.finishingReading"),
-      detail: where ?? t("ui.finishingDetail"),
-      actions: [...meeting, ...go, "stop"],
+      detail: t("ui.finishingDetail"),
+      actions: [...meeting, "stop"],
     })
-  if (state.phase === "connecting") {
+  if (connecting(state)) {
     const asking = state.asking
     // The connection to Grok dropped in the middle of the call and is being made again.
-    if (state.reconnecting && !asking)
+    if (state.phase === "reconnecting" && !asking)
       return view({
         tone: "warning",
         indicator: "busy",
         title: t("ui.reconnecting"),
-        detail: where ?? t("ui.reconnectingDetail"),
-        actions: [...go, "more", "mute", "hangUp"],
+        detail: t("ui.reconnectingDetail"),
+        actions: ["more", "mute", "hangUp"],
       })
     return view({
       tone: asking ? "warning" : "neutral",
@@ -222,28 +207,28 @@ export function stripView(input: StripInput): StripView | null {
       title: asking ? t("ui.permission") : t("ui.connecting"),
       detail: asking
         ? t("microphoneAsking", { app: asking })
-        : (where ?? t(onLocal(state) ? "ui.connectingLocalDetail" : "ui.connectingDetail")),
+        : t(onLocal(state) ? "ui.connectingLocalDetail" : "ui.connectingDetail"),
       important: !!asking,
-      actions: [...go, "cancel"],
+      actions: ["cancel"],
     })
   }
 
-  const beingRead = direct && (stage === "speaking" || !!state.replaying)
+  const beingRead = stage === "speaking" || !!state.replaying
   const stop: StripAction[] = beingRead && input.canStop ? ["stop"] : []
   // The menu is leftmost, so that it is never between two of the call's controls, and the last two keep their places.
-  const actions: StripAction[] = [...go, "more", ...stop, "mute", "hangUp"]
+  const actions: StripAction[] = ["more", ...stop, "mute", "hangUp"]
   if (state.noInput !== undefined && !state.muted) {
     return view({
       tone: "warning",
       title: t("ui.noInput"),
-      detail: where ?? t("noInput", { device: state.noInput }),
+      detail: t("noInput", { device: state.noInput }),
       important: true,
       actions,
     })
   }
 
   // No session could be made for what was said: it is kept until it is sent again, muted or not.
-  if (direct && state.draft?.reason === "failed")
+  if (state.draft?.reason === "failed")
     return view({
       tone: "warning",
       title: t("ui.createFailed"),
@@ -252,9 +237,9 @@ export function stripView(input: StripInput): StripView | null {
       actions: ["send", "discard", ...actions],
     })
 
-  // What the user is saying on a direct call, and after it what is about to be sent.
+  // What the user is saying, and after it what is about to be sent.
   // In sight while muted too: it goes as the push to talk key is let go, or it waits to be sent.
-  const draft = direct ? state.draft : undefined
+  const draft = state.draft
   if (draft && draft.state === "parked")
     return view({
       tone: "warning",
@@ -274,51 +259,48 @@ export function stripView(input: StripInput): StripView | null {
     })
 
   // Others talk all the time in some rooms: this passes by itself.
-  const left = direct && state.leftOut && input.now - state.leftOut.at < LEFT_MS ? state.leftOut : undefined
+  const left = state.leftOut && input.now - state.leftOut.at < LEFT_MS ? state.leftOut : undefined
   if (left) return view({ title: t("ui.leftOut"), detail: left.text, words: true, actions: ["keep", ...actions] })
 
   const speaking = stage === "speaking"
-  // Muted reads the same from muting to unmuting; that Grok is speaking shows in the indicator.
+  // Muted reads the same from muting to unmuting; that an answer is being read shows in the indicator.
   const waiting = state.muted && !!input.talkKey
   const title = waiting
     ? t("ui.pushWaiting")
     : state.muted
       ? t("ui.muted")
-      : speaking && direct
+      : speaking
         ? t("ui.reading", { voice: readerName(state) })
-        : t(speaking ? "ui.speaking" : stage === "thinking" ? "ui.thinking" : "ui.listening")
-  let detail = where
+        : t("ui.listening")
+  let detail: string | undefined
   let voices = false
-  if (!detail) {
-    // Words never go to a session that is not on screen without saying which.
-    if (direct && state.sent && state.sent.sessionID !== input.sessionID && input.now - state.sent.at < SENT_MS)
-      detail = t("ui.sentTo", { session: input.sentTitle || t("ui.otherSession") })
-    else if (direct && input.remote && !speaking) detail = t("ui.remoteDetail")
-    else if (direct && input.page && !speaking) detail = t("ui.newPageDetail")
-    else if (direct && !input.sessionID && !speaking) detail = t("ui.noSessionDetail")
-    else if (state.using?.switching) detail = t("ui.switching", { engine: state.using.switching })
-    else if (state.told) detail = t(state.told)
-    else if (state.missed) detail = t("ui.missed")
-    else if (state.note) detail = fallbackText(state.note, t)
-    else if (state.using?.loading) detail = t("ui.voiceLoading", { voice: state.using.loading })
-    else if (state.mainActivity) detail = t("ui.opencode", { activity: activityText(state.mainActivity, t) })
-    else if (state.voiceActivity) detail = activityText(state.voiceActivity, t)
-    else if (state.muted && !waiting)
-      detail = direct ? t("ui.mutedDirect", { voice: readerName(state) }) : t("ui.mutedDetail")
-    else if (speaking) detail = t("ui.speakingDetail")
-    else if (direct && !waiting) {
-      voices = !!state.using && input.now - state.liveAt >= INTRO_MS
-      // "Local" would say that speech stays here.
-      const away = state.using?.toXai ? t("ui.toXai") : undefined
-      detail = voices
-        ? [state.using!.engine, state.using!.voice, away].filter(Boolean).join(" · ")
-        : [t("ui.listeningDirect"), away].filter(Boolean).join(" · ")
-    } else if (!waiting) detail = t(stage === "thinking" ? "ui.thinkingDetail" : "ui.listeningDetail")
-    if (state.queued) detail = [detail, t("ui.queued", { count: state.queued })].filter(Boolean).join(" · ")
+  // Words never go to a session that is not on screen without saying which.
+  if (state.sent && state.sent.sessionID !== input.sessionID && input.now - state.sent.at < SENT_MS)
+    detail = t("ui.sentTo", { session: input.sentTitle || t("ui.otherSession") })
+  else if (input.remote && !speaking) detail = t("ui.remoteDetail")
+  else if (input.page && !speaking) detail = t("ui.newPageDetail")
+  else if (!input.sessionID && !speaking) detail = t("ui.noSessionDetail")
+  else if (state.using?.switching) detail = t("ui.switching", { engine: state.using.switching })
+  else if (state.told) detail = t(state.told)
+  else if (state.missed) detail = t("ui.missed")
+  else if (state.note) detail = fallbackText(state.note, t)
+  else if (state.using?.loading) detail = t("ui.voiceLoading", { voice: state.using.loading })
+  else if (state.mainActivity) detail = t("ui.opencode", { activity: activityText(state.mainActivity, t) })
+  else if (state.muted && !waiting) detail = t("ui.mutedDirect", { voice: readerName(state) })
+  else if (speaking) detail = t("ui.speakingDetail")
+  else if (!waiting) {
+    voices = !!state.using && input.now - state.liveAt >= INTRO_MS
+    // "Local" would say that speech stays here.
+    const away = state.using?.toXai ? t("ui.toXai") : undefined
+    detail = voices
+      ? [state.using!.engine, state.using!.voice, away].filter(Boolean).join(" · ")
+      : [t("ui.listeningDirect"), away].filter(Boolean).join(" · ")
   }
+  const queued = queuedTasks(state.entries)
+  if (queued) detail = [detail, t("ui.queued", { count: queued })].filter(Boolean).join(" · ")
   return view({
-    tone: state.muted ? "warning" : speaking ? "neutral" : stage === "thinking" ? "neutral" : "success",
-    indicator: speaking ? "voice" : state.muted ? "flat" : stage === "thinking" || state.mainActivity ? "work" : "mic",
+    tone: state.muted ? "warning" : speaking ? "neutral" : "success",
+    indicator: speaking ? "voice" : state.muted ? "flat" : state.mainActivity ? "work" : "mic",
     title,
     detail,
     ...(voices ? { voices } : {}),
@@ -372,27 +354,19 @@ export function mineMenu(t: Translate) {
   return [item("again", "page.mine.again"), item("try", "page.mine.try"), item("remove", "page.remove")]
 }
 
-export type MoreItem = "meeting" | "again" | "voice" | "transcript" | "restart" | "settings"
+export type MoreItem = "meeting" | "again" | "voice" | "transcript" | "settings"
 
 /** What the strip's "More" menu offers. */
-export function moreMenu(can: { again: boolean; direct: boolean; start: boolean; meeting?: boolean }, t: Translate) {
-  const item = (id: MoreItem, key: string, icon: string, enabled = true) => ({ id, title: t(key), icon, enabled })
+export function moreMenu(can: { again: boolean; meeting?: boolean }, t: Translate) {
+  const item = (id: MoreItem, key: string, icon: string) => ({ id, title: t(key), icon, enabled: true })
   return [
     ...(can.meeting ? [item("meeting", "ui.toMeeting", "listen")] : []),
     ...(can.again ? [item("again", "ui.replay", "outline-rotate-clockwise")] : []),
     item("voice", "ui.voices", "outline-wave-audio"),
     item("transcript", "ui.menuTranscript", "speech-bubble"),
-    // A direct call has no history of its own to leave behind.
-    ...(can.direct ? [] : [item("restart", "ui.menuRestart", "refresh", can.start)]),
     item("settings", "ui.menuSettings", "settings-gear"),
   ]
 }
-
-/**
- * Whether the transcript panel offers a new call without history: only a conversation has one to
- * leave behind. Before the window's first call the mode is not known, and it is not offered.
- */
-export const offersFresh = (state: Pick<CallState, "mode">) => state.mode === "conversation"
 
 /** The next displayed level: it rises at once and falls slowly, as a level meter does. */
 export function smooth(previous: number, level: number) {
@@ -401,8 +375,7 @@ export function smooth(previous: number, level: number) {
 }
 
 export type TranscriptItem =
-  | { key: string; type: "divider"; text: string; dim: boolean }
-  | { key: string; type: "user" | "assistant"; text: string; speaker: string; dim: boolean; final: boolean }
+  | { key: string; type: "user" | "assistant"; text: string; speaker: string; final: boolean }
   | {
       key: string
       type: "task"
@@ -410,9 +383,8 @@ export type TranscriptItem =
       status: TaskStatus
       statusLabel: string
       detail?: string
-      dim: boolean
     }
-  | { key: string; type: "notice"; text: string; tone: "info" | "error"; dim: boolean; keep?: string }
+  | { key: string; type: "notice"; text: string; tone: "info" | "error"; keep?: string }
 
 const STATUS: Record<TaskStatus, string> = {
   queued: "ui.taskQueued",
@@ -422,31 +394,18 @@ const STATUS: Record<TaskStatus, string> = {
   cancelled: "ui.taskCancelled",
 }
 
-const past = (entry: Entry) => (entry.kind === "user" || entry.kind === "assistant") && !!entry.past
-
 /**
- * `reader` names the voice of a direct call, which only reads the session's answers aloud.
+ * `reader` names the voice that reads the session's answers aloud.
  * `callID` is the call that is on: only its left-out words can still be sent.
  */
 export function transcriptItems(
   entries: readonly Entry[],
   t: Translate,
-  reader?: string,
+  reader: string,
   callID?: string,
 ): TranscriptItem[] {
   const items: TranscriptItem[] = []
-  let earlier = false
-  let divided = false
   for (const entry of entries) {
-    const dim = past(entry)
-    if (dim && !earlier) {
-      earlier = true
-      items.push({ key: "earlier", type: "divider", text: t("ui.earlier"), dim: true })
-    }
-    if (!dim && earlier && !divided) {
-      divided = true
-      items.push({ key: "current", type: "divider", text: t("ui.thisCall"), dim: false })
-    }
     if (entry.kind === "task") {
       items.push({
         key: entry.id,
@@ -455,18 +414,16 @@ export function transcriptItems(
         status: entry.status,
         statusLabel: t(STATUS[entry.status]),
         detail: entry.detail,
-        dim,
       })
     } else if (entry.kind === "notice") {
       const keep = callID && entry.keep?.callID === callID ? entry.keep.id : undefined
-      items.push({ key: entry.id, type: "notice", text: entry.text, tone: entry.tone, dim, ...(keep ? { keep } : {}) })
+      items.push({ key: entry.id, type: "notice", text: entry.text, tone: entry.tone, ...(keep ? { keep } : {}) })
     } else {
       items.push({
         key: entry.id,
         type: entry.kind,
         text: entry.text,
-        speaker: entry.kind === "user" ? t("ui.you") : (reader ?? t("ui.grok")),
-        dim,
+        speaker: entry.kind === "user" ? t("ui.you") : reader,
         final: entry.final,
       })
     }
@@ -478,8 +435,7 @@ export function transcriptItems(
 export const marked = (text: string | undefined) => /^[\s>*_]*🔊/mu.test(text ?? "")
 
 /** A call that is connecting again is still a call: what is asked of it is read once it is back. */
-export const reading = (state: Pick<CallState, "phase" | "mode" | "reconnecting">) =>
-  state.mode === "direct" && (state.phase === "live" || (state.phase === "connecting" && !!state.reconnecting))
+export const reading = (state: Pick<CallState, "phase">) => audible(state) || state.phase === "reconnecting"
 
 /** The answer that "Read again" means: the last one with a passage marked to be read. */
 export const lastMarked = (turns: readonly { role: string; messageId: string; text?: string }[]) =>

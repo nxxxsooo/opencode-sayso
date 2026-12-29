@@ -15,6 +15,8 @@ import {
   changedKeys,
   engineStart,
   fallbackText,
+  knownFollowUp,
+  watchFollowUp,
   parseSettings,
   settingsStore,
   settingsView,
@@ -153,10 +155,10 @@ const strip = (patch: Partial<CallState>) =>
   stripView({
     state: {
       phase: "live",
-      mode: "direct",
       engine: "local",
       using: { engine: "Local", voice: "Aria" },
       liveAt: 0,
+      entries: [],
       ...patch,
     } as CallState,
     stage: "listening",
@@ -296,4 +298,32 @@ describe("a call's settings", () => {
     clock.advance(SETTLE_MS * 2)
     expect(sent).toEqual([1.2, 1.4])
   })
+})
+
+test("the follow-up behaviour last seen stands while the app does not show it", () => {
+  expect(knownFollowUp("queue", "steer")).toBe("queue")
+  expect(knownFollowUp("steer", "queue")).toBe("steer")
+  expect(knownFollowUp("send", "queue")).toBe("queue")
+  expect(knownFollowUp(null, "queue")).toBe("queue")
+})
+
+test("the follow-up behaviour is looked at with no call on, and kept", () => {
+  let stored = "steer" as "steer" | "queue"
+  let shown = "send" as "send" | "queue"
+  let looks: (() => void) | undefined
+  const told: string[] = []
+  const watched = watchFollowUp(
+    () => shown,
+    { Get: () => stored, Set: (value) => void (stored = value) },
+    (value) => told.push(value),
+    (run) => {
+      looks = run
+      return () => {}
+    },
+  )
+  watched.look()
+  shown = "queue"
+  looks?.()
+  expect(stored).toBe("queue")
+  expect(told).toEqual(["steer", "queue"])
 })

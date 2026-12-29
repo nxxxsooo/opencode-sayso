@@ -5,8 +5,6 @@
 export const MESSAGES = {
   connecting: "Connecting to Grok…",
   connectingLocal: "Starting the local voice…",
-  connected: 'Connected. Start talking. Say "end the call" or run /voice to hang up.',
-  connectedShortcut: 'Connected. Start talking. Say "end the call", press {{shortcut}}, or run /voice to hang up.',
   connectedDirect:
     'Connected. What you say goes to the session on screen. Say "hang up" or run /voice to end the call.',
   connectedDirectShortcut:
@@ -66,6 +64,8 @@ export const MESSAGES = {
   failed: "The call failed",
   closed: "Call closed",
   helperStopped: "Audio stopped unexpectedly: {{detail}}",
+  helperMismatch:
+    'The audio helper is from another version of Say So. In a checkout, run "bun run build:native"; otherwise install Say So again. Then restart OpenCode and call again.',
   linkClosed: "The audio link to OpenCode closed",
   lostServer: "Lost contact with the OpenCode server, so the call was ended. Start it again once the server is back.",
   ended: "Call ended.",
@@ -89,15 +89,12 @@ export const MESSAGES = {
   needSession: "Open a session to start a voice call.",
   remoteSession:
     "Voice calls work only in sessions on this computer's own OpenCode server, because the microphone, the speaker and the audio link are here. This session runs on {{server}}.",
-  elsewhere: "A voice call is running in “{{title}}”. Go back to it or hang up first.",
-  anotherSession: "another session",
   serverPart: "The {{app}} plugin did not answer on this computer's OpenCode server: {{detail}}",
   notSignedIn:
     "{{app}} has nothing to reach Grok with. Under Settings → {{app}}, set up a SuperGrok sign-in, an xAI API key or your own gateway, then call again.",
   helperMissing: "The audio helper cannot be started: {{detail}}",
   commandToggle: "Voice call: start or end ({{app}})",
   commandStop: "Voice call: end",
-  commandFresh: "Voice call: start fresh",
   commandMute: "Voice call: mute or unmute (hold to talk)",
   commandTalk: "Voice call: talk (space bar, push to talk)",
   commandPanel: "Voice call: show transcript",

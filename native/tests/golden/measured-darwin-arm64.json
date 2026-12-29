@@ -1,0 +1,36 @@
+{
+  "runs": 7,
+  "binaryBytes": 1661888,
+  "readyMs": {
+    "median": 4.48,
+    "p95": 26.09
+  },
+  "devicesMs": {
+    "median": 8.69,
+    "p95": 8.88
+  },
+  "connectedMs": {
+    "median": 1.73,
+    "p95": 1.99
+  },
+  "microphoneToRelayMs": {
+    "median": 37.63,
+    "p95": 43.52
+  },
+  "relayToSpeakerMs": {
+    "median": 13.76,
+    "p95": 14.69
+  },
+  "interruptToSilenceMs": {
+    "median": 10.3,
+    "p95": 10.49
+  },
+  "cpuSecondsIn20": {
+    "median": 0.24,
+    "p95": 0.26
+  },
+  "rssMegabytes": {
+    "median": 22.31,
+    "p95": 22.86
+  }
+}

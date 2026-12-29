@@ -1,6 +1,6 @@
 {
   "name": "opencode-sayso",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Two-way voice calls inside OpenCode desktop and terminal: local speech-to-text and read-aloud on Apple Silicon, or Grok.",
   "keywords": [
@@ -28,9 +28,6 @@
   "bugs": "https://github.com/nxxxsooo/opencode-sayso/issues",
   "license": "MIT",
   "author": "mingjian",
-  "contributors": [
-    "M. Adel Alhashemi (https://github.com/malhashemi)"
-  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nxxxsooo/opencode-sayso.git"
@@ -71,11 +68,9 @@
     "test": "bun test",
     "check:package": "bun scripts/check-package.ts",
     "build:native": "cargo build --release --manifest-path native/Cargo.toml",
-    "e2e": "bun scripts/e2e-direct.ts",
-    "e2e:conversation": "bun scripts/e2e-call.ts"
+    "e2e": "bun scripts/e2e-direct.ts"
   },
   "dependencies": {
-    "onnxruntime-web": "1.24.3",
     "zod": "4.1.8"
   },
   "devDependencies": {
@@ -84,6 +79,7 @@
     "@opencode/theme": "2.6.7",
     "@opentui/core": "0.9.19",
     "@types/bun": "latest",
+    "onnxruntime-web": "1.24.3",
     "oxfmt": "0.70.0",
     "oxlint": "1.85.0",
     "typescript": "^5.9.0"

@@ -17,12 +17,10 @@ const work = await mkdtemp(join(tmpdir(), "gv-"))
 const plugin = join(work, "plugin")
 const socket = join(work, "s")
 
-await mkdir(join(plugin, "call"), { recursive: true })
+await mkdir(plugin, { recursive: true })
 await mkdir(shots, { recursive: true })
-for (const folder of ["ui", "locales", "icons"])
+for (const folder of ["call", "ui", "locales", "icons"])
   await cp(join(repo, "gui", folder), join(plugin, folder), { recursive: true })
-for (const file of ["core.ts", "messages.ts", "timers.ts", "helper.ts"])
-  await cp(join(repo, "gui/call", file), join(plugin, "call", file))
 for (const file of ["settings.ts", "voices.ts"]) await cp(join(repo, "gui", file), join(plugin, file))
 for (const file of ["plugin.toml", "init.js"]) await cp(join(import.meta.dir, file), join(plugin, file))
 
@@ -103,8 +101,9 @@ try {
     console.log(path)
   }
   async function act(key: string, action: string) {
-    const { revision } = await rpc("find", { key })
-    await rpc("action", { revision, key, action })
+    // A tree that changed between the two calls refuses the action: it is looked up again.
+    const once = async () => rpc("action", { revision: (await rpc("find", { key })).revision, key, action })
+    await once().catch(once)
     await Bun.sleep(500)
   }
   const key = async (name: string) => {
@@ -128,13 +127,11 @@ try {
     "connecting",
     "asking",
     "listening",
-    "thinking",
     "speaking",
     "muted",
     "noinput",
     "reconnecting",
     "error",
-    "elsewhere",
   ]
   for (const scheme of ["light", "dark"]) {
     await rpc("window.appearance", { scheme })
@@ -150,7 +147,7 @@ try {
   }
 
   await rpc("window.resize", { width: 420, height: 760 })
-  for (const scenario of ["listening", "noinput", "elsewhere", "error"]) {
+  for (const scenario of ["listening", "noinput", "error"]) {
     await send({ scenario })
     await shot(`narrow-${scenario}-dark`)
   }

@@ -93,7 +93,7 @@ interface Frame {
 export class Vad {
   private rest = new Uint8Array(0)
   /** Pieces that are still to be judged, in order. */
-  private waiting: { pcm: Uint8Array; own: boolean; end?: boolean }[] = []
+  private waiting: { pcm: Uint8Array; own: boolean; end?: boolean; fresh?: boolean }[] = []
   private judging = false
   private position = 0
   /** The latest frames: the pre-roll, or the whole of the speech under way. */
@@ -152,6 +152,13 @@ export class Vad {
     if (!this.judging) this.judge()
   }
 
+  /** Another microphone: what is open ends, and nothing heard on the one before is kept. */
+  restart() {
+    this.rest = new Uint8Array(0)
+    this.waiting.push({ pcm: new Uint8Array(0), own: false, end: true, fresh: true })
+    if (!this.judging) this.judge()
+  }
+
   /** Judges what is waiting, in order: at once, or as the detector answers. */
   private judge() {
     this.judging = true
@@ -163,6 +170,10 @@ export class Vad {
         this.run = undefined
         this.earlier = []
         this.sound = undefined
+        if (next.fresh) {
+          this.frames = []
+          this.usual = undefined
+        }
         continue
       }
       let likely: number | Promise<number>

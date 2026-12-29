@@ -1,7 +1,7 @@
 import plugin from "@opencode/plugin"
 
-import { CallCore, stageOf, type Location, type Setup, onLocal, type Fallback } from "./call/core"
-import { describeError } from "./call/core"
+import { CallCore, stageOf, type Location, type Setup, onLocal, type Fallback, type FollowUp } from "./call/core"
+import { audible, connecting, describeError } from "./call/core"
 import { Enrol, guard, onPage, type VoiceAnswer } from "./call/enrol"
 import { spaceTalks } from "./call/mickey"
 import { Player } from "./call/player"
@@ -11,7 +11,16 @@ import { createMeetings, meetingButton } from "./meeting"
 import { localCards } from "./page"
 import { Promotions } from "./promoted"
 import { addReplay } from "./replay"
-import { RESTARTS, callPatch, callSettings, engineStart, isVoiceID, settingsStore, firstEngine } from "./settings"
+import {
+  RESTARTS,
+  callPatch,
+  callSettings,
+  engineStart,
+  isVoiceID,
+  settingsStore,
+  firstEngine,
+  watchFollowUp,
+} from "./settings"
 import type { Settings, SettingsKey } from "./settings"
 import { createViews } from "./ui/index"
 import { createMeetingViews } from "./ui/meeting"
@@ -106,11 +115,8 @@ export default plugin.defineWindow((ctx) => {
       }
     },
     translate: (key, variables) => (I18n.Has(key) ? I18n.T(key, variables) : undefined),
-    // A direct call's strip is above every composer.
-    watching: () =>
-      core.state.mode === "direct"
-        ? !!(Sessions.Routed() ?? newPage())
-        : core.state.sessionID === Sessions.Routed()?.id,
+    // A call's strip is above every composer.
+    watching: () => !!(Sessions.Routed() ?? newPage()),
     // The page turns into the session: it is left open only when something was typed or attached there.
     opened(sessionID, page) {
       const here = newPage()?.id === page
@@ -168,7 +174,7 @@ export default plugin.defineWindow((ctx) => {
   /** The engine a call is on, or would be. */
   const shownEngine = () => {
     const current = state()
-    if (["live", "connecting"].includes(current.phase) && current.engine) return onLocal(current) ? "local" : "grok"
+    if ((audible(current) || connecting(current)) && current.engine) return onLocal(current) ? "local" : "grok"
     return firstEngine(settings.get(), shownSetup())?.kind ?? "grok"
   }
   /** Its voices. */
@@ -176,8 +182,8 @@ export default plugin.defineWindow((ctx) => {
     if (cannedVoices) return cannedVoices.cards()
     if (shownEngine() === "grok") return grokCards(state().voice ?? shownSetup()?.voice ?? VOICES[0], t)
     const data = page.model.data
-    const { phase, using } = state()
-    return data ? localCards(data, t, player.previewing, phase === "live" ? using?.loadingID : undefined) : []
+    const { using, ...call } = state()
+    return data ? localCards(data, t, player.previewing, audible(call) ? using?.loadingID : undefined) : []
   }
   /** Where the app's own server is to be asked from: the session on screen's, when there is one. */
   const here = (): Location | undefined => {
@@ -188,9 +194,20 @@ export default plugin.defineWindow((ctx) => {
   }
   const listeners = new Set<() => void>()
   const changed = () => listeners.forEach((listener) => listener())
-  // On a direct call what is said goes to the session on screen, so the call is told which that is.
+  // The app's follow-up behaviour, which spoken messages go by as typed ones do.
+  const following = watchFollowUp(
+    () => Composer.Delivery(),
+    Store.Value<FollowUp>("followUp", "steer"),
+    (known) => core.followUp(known),
+    (run, ms) => {
+      const timer = setInterval(run, ms)
+      return () => clearInterval(timer)
+    },
+  )
+  // On a call what is said goes to the session on screen, so the call is told which that is.
   const pages = new Promotions()
   const showing = () => {
+    following.look()
     const session = Sessions.Routed()
     const page = newPage()
     pages.showing(page?.server === LOCAL ? page.id : undefined, Tabs.List())
@@ -206,6 +223,7 @@ export default plugin.defineWindow((ctx) => {
     if (from) core.screen({ sessionID: event.sessionId, from })
   })
   const stopWatching = [
+    following.stop,
     () => submitted.Disconnect(),
     core.onChange(changed),
     ...[Sessions.RoutedChanged, Sessions.Changed, Servers.Changed, I18n.Changed].map((signal) => {
@@ -248,16 +266,16 @@ export default plugin.defineWindow((ctx) => {
     const moving = meetings.moving()
     return moving?.to === "meeting"
   }
-  const canCall = () =>
+  const canCall = (at = target()) =>
     meetings.live() || opening()
       ? { ok: false as const, reason: I18n.T("meeting.callRefused") }
-      : callable(target(), state(), { text: desk.text, serverName, sessionTitle })
+      : callable(at, { text: desk.text, serverName })
 
   const complain = (message: string) =>
     Toast.Show({ title: desk.text("name"), description: message, variant: "error", duration: 8 })
 
-  async function start(fresh = false, at?: ReturnType<typeof target>) {
-    const able = canCall()
+  async function start(at?: ReturnType<typeof target>) {
+    const able = canCall(at)
     if (!able.ok) return complain(able.reason)
     const session = at ?? target()
     if (!session) return
@@ -273,7 +291,6 @@ export default plugin.defineWindow((ctx) => {
       location,
       settings: callSettings(settings.get()),
       ...engine,
-      fresh,
       prepare: () => desk.prepare(location),
     })
     if (at) switched = core.state.startedAt
@@ -285,7 +302,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** The space bar talks: in a push-to-talk call, and never where it could be typing or pressing. */
-  const talking = () => settings.get().pushToTalk && core.active && !core.state.hungUp
+  const talking = () => settings.get().pushToTalk && core.active && core.state.phase !== "reading"
 
   /** A running call starts again in its own session, which need not be the one on screen. */
   function restart() {
@@ -298,14 +315,8 @@ export default plugin.defineWindow((ctx) => {
 
   /** The conversation the call that is on would leave a meeting in. */
   function callSession() {
-    const current = state()
-    if (current.mode === "direct") {
-      const session = Sessions.Routed()
-      return session?.serverId === LOCAL ? { sessionID: session.id, directory: session.directory } : undefined
-    }
-    return current.sessionID && current.location
-      ? { sessionID: current.sessionID, directory: current.location.directory }
-      : undefined
+    const session = Sessions.Routed()
+    return session?.serverId === LOCAL ? { sessionID: session.id, directory: session.directory } : undefined
   }
 
   /** What the call holds back goes, as words said to it do, before it ends. */
@@ -367,7 +378,7 @@ export default plugin.defineWindow((ctx) => {
     if (meetings.of(sessionID)) complain(I18n.T("meeting.switch.noMinutes"))
     if (Sessions.Routed()?.id !== sessionID) Tabs.Open({ server: LOCAL, sessionId: sessionID, focus: true })
     try {
-      await start(false, { id: sessionID, serverId: LOCAL, directory } as ReturnType<typeof target>)
+      await start({ id: sessionID, serverId: LOCAL, directory } as ReturnType<typeof target>)
     } finally {
       meetings.arrived(mine)
     }
@@ -383,14 +394,6 @@ export default plugin.defineWindow((ctx) => {
     sendDraft: (id?: string) => core.draft("send", id),
     discardDraft: (id?: string) => core.draft("discard", id),
     openTranscript: () => Layout.TogglePanel(PANEL),
-    goToCall() {
-      const sessionID = state().sessionID
-      if (sessionID) Tabs.Open({ server: LOCAL, sessionId: sessionID, focus: true })
-    },
-    async startFresh() {
-      if (core.active) await core.stop()
-      await start(true)
-    },
     /** Every change of the settings comes through here. */
     async onSettings(next: Settings, keys: SettingsKey[]) {
       settings.set(next)
@@ -482,7 +485,7 @@ export default plugin.defineWindow((ctx) => {
     if (session.serverId !== LOCAL) return complain(I18n.T("meeting.remote"))
     if (meetings.live() || meetings.moving()) return complain(I18n.T("meeting.refused.meeting"))
     // A call that was hung up and is only finishing a reading gives way, as a reading does.
-    if (core.active && core.state.hungUp) await core.stop()
+    if (core.state.phase === "reading") await core.stop()
     if (core.active) return complain(I18n.T("meeting.refused.call"))
     const go = () => meetingViews.start(session.id, session.directory)
     if (explained.Get()) return go()
@@ -578,8 +581,6 @@ export default plugin.defineWindow((ctx) => {
       talkKey: actions.talkKey,
       toggleMute: guarded(actions.toggleMute),
       openTranscript: guarded(actions.openTranscript),
-      goToCall: guarded(actions.goToCall),
-      startFresh: guarded(actions.startFresh),
       stopReading: () => player.stopReading(),
       readAgain: (sessionID, messageID) =>
         void guarded(async () => {
@@ -714,19 +715,9 @@ export default plugin.defineWindow((ctx) => {
   const lookOf = () => {
     const current = state()
     const able = canCall()
-    // It names the call's session where that is not the composer's.
-    const title = current.sessionID && sessionTitle(current.sessionID)
     const meeting = meetings.live()
     const sitting = meeting ? [meeting.phase, meeting.sessionID, meeting.title] : []
-    return [
-      current.phase,
-      current.sessionID,
-      title,
-      current.mode,
-      able.ok || able.reason,
-      ...sitting,
-      I18n.Locale().id,
-    ].join("\n")
+    return [current.phase, able.ok || able.reason, ...sitting, I18n.Locale().id].join("\n")
   }
   let look = lookOf()
   listeners.add(() => {
@@ -820,13 +811,6 @@ export default plugin.defineWindow((ctx) => {
       slash: { name: "voice-stop" },
       enabled: live,
       run: guarded(actions.hangUp),
-    }),
-    ctx.AddCommand({
-      id: "fresh",
-      title: desk.text("commandFresh"),
-      section: "session",
-      slash: { name: "voice-new" },
-      run: guarded(actions.startFresh),
     }),
     ctx.AddCommand({
       id: "mute",

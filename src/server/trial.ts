@@ -96,7 +96,7 @@ async function engine(ctx: Context, lists: Filed, detector: Detector, value: Fil
       secrets: auth.keys.map((each) => each.key),
       fallbackVoice: value.fallbackVoice ?? DEFAULT_VOICE,
       signal: AbortSignal.timeout(TRIAL.reach),
-      session: { voice: value.voice ?? DEFAULT_VOICE, instructions: "", tools: [], speed: 1, language: "auto" },
+      session: { voice: value.voice ?? DEFAULT_VOICE, instructions: "", speed: 1, language: "auto" },
     })
     up.close()
   } catch (cause) {

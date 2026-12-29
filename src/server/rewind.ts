@@ -27,7 +27,7 @@
  * stretch that is in no transcript after all that is reported as missed, so that the user is
  * told: sound that was loud enough to be speech never goes without a word.
  */
-import type { Clock } from "./line"
+import type { Clock } from "./clock"
 import { TAPE, type Tape } from "./tape"
 
 export const REWIND = {

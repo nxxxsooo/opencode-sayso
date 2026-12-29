@@ -367,8 +367,8 @@ Mac 桌面版的快捷键：
   </picture>
 </p>
 
-## 来源和许可
+## 许可
 
-Say So 最初来自 M. Adel Alhashemi 的 [opencode-gpt-live](https://github.com/malhashemi/opencode-gpt-live)，现在独立开发。使用 [MIT](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE) 许可，第三方许可见 [NOTICE](https://github.com/nxxxsooo/opencode-sayso/blob/main/NOTICE)。
+使用 [MIT](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE) 许可，第三方许可见 [NOTICE](https://github.com/nxxxsooo/opencode-sayso/blob/main/NOTICE)。
 
 本项目与 xAI 和 OpenCode 团队没有隶属关系。

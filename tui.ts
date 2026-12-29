@@ -1,7 +1,7 @@
-// OpenCode maps runtime packages such as @opentui/core to its own copies only for imports
-// in this entry file, so the module is imported here and handed to the plugin.
-import * as core from "@opentui/core"
+// OpenCode gives a plugin its own copy of OpenTUI only for imports made in the plugin's entry
+// file, so it is imported here and passed on.
+import * as opentui from "@opentui/core"
 
-import { createTuiPlugin } from "./src/tui/index.ts"
+import { terminalPlugin } from "./src/tui/plugin.ts"
 
-export default createTuiPlugin(core)
+export default terminalPlugin(opentui)

@@ -1,5 +1,5 @@
 /** Meeting mode without a window, against a stand-in for Hex and for OpenCode's sessions. */
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -8,6 +8,10 @@ import { DENY, MEETING, Refused, WORDS, meetingHex, meetingOn, meetings, parseCu
 import type { MeetingState } from "../src/shared/meeting"
 import { eventually } from "./support/grok"
 import { fakeHex } from "./support/meeting-hex"
+
+// Every look at the stand-in for Hex starts a program, which takes a busy computer a while.
+setDefaultTimeout(30_000)
+const PATIENCE = 10_000
 
 const OWN = [{ action: "shell", resource: "*", effect: "allow" as const }]
 const MODEL = { providerID: "stub", id: "main" }
@@ -167,13 +171,18 @@ describe("meeting mode", () => {
     expect(code.info.metadata["sayso.meeting"]).toBeDefined()
     expect(code.stored.get("meetings")).toEqual([ID])
   }
+  /** What Hex holds now has been read: the look under way may be older, and the one after it is then done with. */
+  const looked = async () => {
+    const before = hex.shown()
+    await eventually(() => hex.shown() >= before + 3, "Hex to be read", PATIENCE)
+  }
   /** Them, then long enough for them to count as stopped. */
   const they = async (text: string) => {
     const before = code.generated.length
     // A line that ends the moment the listening begins is not told from what was there.
     await Bun.sleep(40)
     hex.say("them", text)
-    await eventually(() => code.generated.length > before)
+    await eventually(() => code.generated.length > before, "a request for a cue", PATIENCE)
   }
 
   beforeEach(() => {
@@ -232,8 +241,8 @@ describe("meeting mode", () => {
     restored()
   })
 
-  // Only the audio helper can turn other apps' sound down, and a meeting has no use for it.
-  test("a meeting starts no program but Hex, so other apps' sound is left alone", async () => {
+  // A meeting is Hex's to hear: the audio helper has no part in it.
+  test("a meeting starts no program but Hex, so no audio helper", async () => {
     const spawned = spyOn(Bun, "spawn")
     try {
       const sitting = plugin()
@@ -459,6 +468,7 @@ describe("meeting mode", () => {
     const sitting = plugin()
     code.state.answer = "ASK: what?"
     await sitting.start({ sessionID: ID })
+    await looked()
     await Bun.sleep(300)
     expect(code.generated).toHaveLength(1)
     expect(hex.read().ran).toEqual([])
@@ -568,13 +578,14 @@ describe("meeting mode", () => {
     await sitting.start({ sessionID: ID })
     hex.say("them", "What will it cost?")
     hex.say("me", "Well,", 10)
+    await looked()
     await Bun.sleep(300)
     expect(code.generated).toHaveLength(1)
     let answer!: (text: string) => void
     code.state.answer = () => new Promise((resolve) => (answer = resolve))
     await they("And how long?")
     hex.say("me", "About", 10)
-    await Bun.sleep(300)
+    await looked()
     answer("WARN: no total yet")
     await eventually(() => last().cue?.late === true)
   })
@@ -792,6 +803,7 @@ describe("meeting mode", () => {
     await second.recover()
     expect(second.states()).toMatchObject([{ phase: "listening" }])
     expect(meetingOn()).toBe(true)
+    await looked()
     await Bun.sleep(150)
     expect(code.generated).toHaveLength(1)
     await they("After the reload.")

@@ -5,14 +5,12 @@ import { Plugin } from "@opencode/plugin"
 import { otherSource } from "../../gui/sources"
 import { Lists, chosen, filled, type Engine, type Filed, type SpeechEntry, choose as switchTo } from "../shared/entries"
 import type { MeetingRefusal } from "../shared/meeting"
-import { SaySo, type Fallback } from "../shared/rpc"
+import { SaySo, type Fallback, type FollowUp } from "../shared/rpc"
 import { findHelper } from "../tui/helper"
 import { connectionList, resolveAuth } from "./auth"
-import { Bridge, HeldVoice } from "./bridge"
-import { background, historyFrom, quote, type HistoryEntry } from "./context"
 import { silero } from "./detector"
 import { SENTENCE, type Screen } from "./direct"
-import { DIRECT_INSTRUCTIONS, openDirect, type Emit } from "./directcall"
+import { DIRECT_INSTRUCTIONS, openDirect } from "./directcall"
 import { callOn, callsIn, Ears, stopReadings } from "./ears"
 import { ELEVENLABS, addIntegration } from "./elevenlabs"
 import { gated } from "./gate"
@@ -20,17 +18,16 @@ import { grokSpeaker } from "./grok-speech"
 import { expand } from "./handoff"
 import { hearingLack, localConfig, notSetUp, speakerAmong, type VoiceState } from "./kinds"
 import { LIMITS } from "./limits"
-import { Line, heardOfLeft, type Left } from "./line"
 import { SECRET_INTEGRATION, loadLists, resetLists, saveLists } from "./lists"
 import { connectLocal, Deaf } from "./local"
 import { CallLog, securePastLogs, stateDirectory } from "./log"
 import { Refused, meetingOn, meetings } from "./meeting"
 import { factsOf, locate, models, sizeOf, type ModelProblem, sourceOf } from "./model"
 import { readOptions } from "./options"
+import { defined } from "./payload"
 import { PHRASES_HEARD } from "./phrases"
 import { UNAVAILABLE, familyOf, findModel, polisher } from "./polish"
-import { kept } from "./preview"
-import { loadPrompt } from "./prompt"
+import { kept, sampleOf } from "./preview"
 import { readable } from "./prose"
 import { Reader } from "./reader"
 import {
@@ -44,14 +41,12 @@ import {
   redact,
   type Upstream,
 } from "./realtime"
-import { startRelay } from "./relay"
 import { passageOf, readingOf } from "./replay"
 import { systemChinese } from "./system"
 import { systemSpeaker } from "./system-voice"
-import { SESSION_TOOLS, runTool, voiceToolActs, voiceToolConfirms, voiceToolLabel, voiceToolReports } from "./tools"
 import { detectorState, playEntry, statesOf, testEntry } from "./trial"
 import { Tuning } from "./tuning"
-import { levels, Unheard } from "./unheard"
+import { levels } from "./unheard"
 import {
   adoptVoices,
   backupLists,
@@ -82,19 +77,17 @@ type Cloud = Extract<Engine, { kind: "grok" }>
 
 interface Call {
   callID: string
-  /** None for a direct call begun on a new session's page. */
+  /** None for a call begun on a new session's page. */
   sessionID?: string
   tuning: Tuning
   /** Whether this call can tidy messages; where it should and cannot, the user is told. */
   polishable(): Promise<boolean>
-  /** Last heartbeat from the window that owns the call. */
+  /** When its window last said `alive`. */
   seenAt: number
   /** `code` names the reason for interfaces that put it in their own words; see END_CODES. */
   end(reason?: string, failed?: boolean, code?: string, detail?: string): void
-  /** Conversation mode: a message typed to Grok. */
-  say?(text: string): void
-  /** Direct mode: what the interface shows, and what the user does to the waiting message by hand. */
-  screen?(screen: Screen): void
+  /** What the interface shows, and what the user does to the waiting message by hand. */
+  screen?(screen: Screen & { followUp?: FollowUp }): void
   act?(action: "send" | "discard" | "keep", id: string): boolean | void
   keyed?(open: boolean, tap?: boolean, stops?: boolean): void
   muted?(muted: boolean): void
@@ -103,6 +96,8 @@ interface Call {
   stopReading?(): void
   /** Hangs up, and reads a passage under way to its end. False where the call is over already. */
   hangUp?(): boolean
+  /** It was hung up and is only finishing a reading: nothing more is taken to read. */
+  readonly winding?: boolean
   /** False when this call's connection cannot say it. */
   preview?(voice: string, text: string, readID: string): boolean
   stopPreview?(readID?: string): void
@@ -126,26 +121,6 @@ function milliseconds(value: unknown, fallback: number, min: number, max: number
   return typeof value === "number" && Number.isFinite(value)
     ? Math.round(Math.min(max, Math.max(min, value)))
     : fallback
-}
-
-/**
- * Told to Grok first on a connection that replaces one that dropped. It is said aloud only
- * when the user has something to do about it: they were cut off, or a reply broke off.
- */
-function reconnected(dropped: { unanswered: boolean; broken: boolean; hearing: readonly string[] }) {
-  const spoken = dropped.unanswered || dropped.broken
-  const say = dropped.unanswered
-    ? "Tell the user in one short sentence that the line dropped and you are back, and that they may have to repeat what they said last."
-    : dropped.broken
-      ? "Tell the user in one short sentence that the line dropped for a moment and you are back."
-      : "The user missed nothing, so do not mention it."
-  const hearing = dropped.hearing.length
-    ? ` What had arrived of your last reply is still being played to them, so do not say it again: ${quote(dropped.hearing.join(" "))}.`
-    : ""
-  return {
-    spoken,
-    text: `The connection carrying this call dropped for a moment and has been made again. It is the same call, and what was said so far is in your instructions. ${say}${hearing} Whatever you were about to do when it dropped was not done unless a later message says so: do not take it up again until the user asks. A permission request is decided on screen only.`,
-  }
 }
 
 /** An entry as it was written, with what was found of it in the voices folder. */
@@ -172,9 +147,20 @@ const refusing = async <T, E>(
   }
 }
 
-/** RPC payloads must be JSON: drop keys whose value is undefined. */
-function defined<T extends Record<string, unknown>>(value: T): T {
-  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T
+/**
+ * The server is shared by every window, and knows that the one with the call is still there only
+ * by its `alive`. A call that has been without for too long is ended: its window has crashed or
+ * been killed, and nobody else can hang up. Returns how to stop looking.
+ */
+function endAbandoned(call: () => Call | undefined) {
+  const looking = setInterval(() => {
+    const current = call()
+    if (!current || Date.now() - current.seenAt <= LIMITS.orphanAfter) return
+    current.end("The window that started the call closed", false, "abandoned")
+  }, LIMITS.sweepEvery)
+  // It is no reason to keep the process up.
+  looking.unref?.()
+  return () => clearInterval(looking)
 }
 
 export default Plugin.define({
@@ -182,7 +168,6 @@ export default Plugin.define({
   async setup(ctx) {
     await addIntegration(ctx)
     const { options, problem } = readOptions(ctx.options)
-    const { mode } = options
     await securePastLogs()
     const silence = milliseconds(options.silence, SENTENCE.silence, 200, 5_000)
     const hold = milliseconds(options.hold, SENTENCE.hold, 0, 10_000)
@@ -214,13 +199,7 @@ export default Plugin.define({
     const found = new Map<string, { code: Fallback["code"]; reason: string; at: number }>()
     const wrong = (list: string, id: string, code: Fallback["code"], reason: string) =>
       found.set(`${list}:${id}`, { code, reason, at: Date.now() })
-    // Calls outlive a window that crashes or is killed (the server is shared), so the
-    // window sends heartbeats and abandoned calls are ended rather than left running.
-    const reaper = setInterval(() => {
-      if (active && Date.now() - active.seenAt > LIMITS.orphanAfter)
-        active.end("The window that started the call closed", false, "abandoned")
-    }, LIMITS.sweepEvery)
-    reaper.unref?.()
+    const stopWatching = endAbandoned(() => active)
     // A request from a call is stored as the user's words. What else the coding agent is to
     // know about it rides in the message's metadata and is added here, for the model only.
     const expanding = await ctx.session.hook("context", (input) => expand(input.messages))
@@ -255,28 +234,23 @@ export default Plugin.define({
         } catch (cause) {
           helperMissing = cause instanceof Error ? cause.message : String(cause)
         }
-        // Only a direct call has messages to tidy.
-        const model = mode === "direct" ? await findModel(ctx, options.polishModel) : undefined
+        const model = await findModel(ctx, options.polishModel)
         const first = grok[0]
         return defined({
-          polish: mode === "direct" ? (model ? familyOf(model) : null) : undefined,
+          polish: model ? familyOf(model) : null,
           // With a local engine on, a start says itself what is lacking.
-          signedIn:
-            keyed.some(Boolean) || (mode === "direct" && lists.engines.some((e) => e.kind === "local" && e.enabled)),
+          signedIn: keyed.some(Boolean) || lists.engines.some((e) => e.kind === "local" && e.enabled),
           setup: defined({
             engines: lists.engines.map(({ id, name, kind, enabled }) => ({
               id,
               name,
               kind,
               enabled,
-              ready:
-                kind === "local"
-                  ? mode === "direct" && !reason
-                  : (keyed[grok.findIndex((each) => each.id === id)] ?? false),
+              ready: kind === "local" ? !reason : (keyed[grok.findIndex((each) => each.id === id)] ?? false),
             })),
             voice: first?.voice ?? DEFAULT_VOICE,
             localVoice: chosen(lists.speech)?.name,
-            local: mode === "direct" ? defined({ ready: !reason, reason }) : undefined,
+            local: defined({ ready: !reason, reason }),
             problem: problem ?? unread,
           }),
           callID: active?.callID,
@@ -529,14 +503,13 @@ export default Plugin.define({
         // Looked at and claimed in one go: a meeting asked for at the same moment finds one or the other.
         if (meetingOn()) return error("rejected", "A meeting is being recorded. End it before starting a call.", {})
         const { sessionID } = input
-        if (!sessionID && mode !== "direct") return error("rejected", "Open a session to start a voice call", {})
         // oxlint-disable-next-line no-unused-vars -- held until the start is over, however it ends
         using claim = claimCall()
         // The speaker model is loaded with the call, so that its first stretch does not wait.
-        if (mode === "direct") void ears.ready().catch(() => undefined)
+        void ears.ready().catch(() => undefined)
         stopReadings()
-        // Starting a call while another is still up (typically from a window that went away)
-        // moves the call here.
+        // There is one call: asked for here while one is on, mostly for a window that has gone,
+        // it comes here.
         reader.stop()
         const moved = active !== undefined
         active?.end("Moved to another window", false, "moved")
@@ -550,22 +523,18 @@ export default Plugin.define({
         let { lists } = read
         /** The engines the call may be on, in the lists' order: only the one pinned for calls, if one is. */
         const eligible = (filed: Filed) =>
-          filed.engines.filter(
-            (engine) =>
-              (input.engine ? engine.id === input.engine : engine.enabled) &&
-              (mode === "direct" || engine.kind === "grok"),
-          )
+          filed.engines.filter((engine) => (input.engine ? engine.id === input.engine : engine.enabled))
         /** The one that is first: another one there is the user changing engines. */
         let headID = eligible(lists)[0]?.id
         let engines = eligible(lists)
         /** Told of the local voice in use; set once the call knows what to do with it. */
-        let voiced: ((state: VoiceState) => void) | undefined
+        const voiced: { tell?: (state: VoiceState) => void } = {}
         let localSetup = localConfig(
           ctx,
           lists,
           options.detector,
           input.names,
-          (state) => voiced?.(state),
+          (state) => voiced.tell?.(state),
           options.keyterms,
         )
         // What a preview or a reading left loaded goes, unless this call can take it over.
@@ -575,34 +544,9 @@ export default Plugin.define({
         const secrets: string[] = []
         const scrub = (message: string) => secrets.reduce((text, key) => redact(text, key), message)
 
-        // Grok is told about the session only when it is the one talking.
-        const history =
-          mode === "direct"
-            ? []
-            : await ctx.session
-                .context({ sessionID: sessionID as never })
-                .then((messages) => historyFrom(messages as readonly unknown[]))
-                .catch(() => [])
-        const project = ctx.location.project.canonical.split(/[\\/]/).findLast(Boolean) ?? "project"
-
-        const callsKey = `calls/${sessionID ?? "new"}`
-        const turnsKey = `turns/${sessionID ?? "new"}`
-        // A call begun on a new session's page has no earlier call to take up.
-        if (input.fresh || !sessionID) {
-          await ctx.storage.set(callsKey, 0)
-          await ctx.storage.set(turnsKey, [])
-        }
-        const count = (((await ctx.storage.get(callsKey)) as number | undefined) ?? 0) + 1
-        const previous = (((await ctx.storage.get(turnsKey)) as HistoryEntry[] | undefined) ?? []).slice(
-          -LIMITS.turnsKept,
-        )
-        // The prompt is read per call, so edits to it apply to the next call.
-        const prompt = loadPrompt({
-          override: options.prompt,
-          extra: options.instructions,
-          directory: ctx.location.directory,
-          variables: { project, directory: ctx.location.directory },
-        })
+        const callsKey = `calls/${sessionID}`
+        // A call begun on a new session's page has none before it.
+        const count = sessionID ? (((await ctx.storage.get(callsKey)) as number | undefined) ?? 0) + 1 : 1
 
         const callID = crypto.randomUUID()
         const log = options.log === false ? undefined : new CallLog(callID)
@@ -617,10 +561,10 @@ export default Plugin.define({
             unjudged = true
             void registration.events.emit("notice", { callID, message: `${UNJUDGED}: ${reason}` })
           })
-        const dial = async (engine: Cloud, key: string, voice: string, instructions: string, cancel: AbortSignal) => {
+        const dial = async (engine: Cloud, key: string, voice: string, cancel: AbortSignal) => {
           // Without the detector Grok listens to everything and ends the turns itself.
           const detector =
-            mode === "direct" && options.detector === "silero"
+            options.detector === "silero"
               ? await silero().catch((cause: unknown) => {
                   log?.write({ type: "error", message: scrub(cause instanceof Error ? cause.message : String(cause)) })
                   return undefined
@@ -635,16 +579,11 @@ export default Plugin.define({
             trace: trace && ((event) => trace.write({ type: "grok", event })),
             session: {
               ...tuning.dial(),
-              ...(mode === "direct"
-                ? {
-                    voice,
-                    instructions: DIRECT_INSTRUCTIONS,
-                    tools: [],
-                    silence,
-                    manual: !!detector,
-                    keyterms: [...(options.keyterms ?? []), ...PHRASES_HEARD],
-                  }
-                : { voice, instructions, tools: SESSION_TOOLS, keyterms: options.keyterms }),
+              voice,
+              instructions: DIRECT_INSTRUCTIONS,
+              silence,
+              manual: !!detector,
+              keyterms: [...(options.keyterms ?? []), ...PHRASES_HEARD],
             },
           })
           const up = await connected.catch((cause: unknown) => {
@@ -706,7 +645,7 @@ export default Plugin.define({
          * Puts the call on the first of these engines that will take it. The next is for one that
          * cannot be used: no local voice, no key, or Grok with no quota or account left.
          */
-        const choose = async (from: Engine[], cancel: AbortSignal, instructions: () => string) => {
+        const choose = async (from: Engine[], cancel: AbortSignal) => {
           const local = localSetup && from.some((engine) => engine.kind === "local")
           const until = Date.now() + (local ? LIMITS.startLocal : LIMITS.start)
           /** Why each engine tried did not take the call. */
@@ -776,7 +715,7 @@ export default Plugin.define({
               try {
                 // One key at a time: the next is tried only when this one is turned away.
                 // oxlint-disable-next-line no-await-in-loop
-                const up = await dial(engine, candidate.key, voice, instructions(), AbortSignal.any([cancel, late]))
+                const up = await dial(engine, candidate.key, voice, AbortSignal.any([cancel, late]))
                 return taken(up, engine, candidate)
               } catch (cause) {
                 reason = scrub(cause instanceof Error ? cause.message : String(cause))
@@ -815,14 +754,14 @@ export default Plugin.define({
           const local = localSetup
             ? passed.some((each) => locals.some((engine) => engine.name === each.name))
             : locals.length > 0
-          if (mode !== "direct" || !grok || !local) return undefined
+          if (!grok || !local) return undefined
           if (grok.code !== "quota") return { unreachable: true }
           return { quota: true, ...(grok.until ? { until: grok.until } : {}) }
         }
         /** The call's connection made again, from the engine it is on downwards. */
-        const redialFrom = async (cancel: AbortSignal, instructions: () => string) => {
+        const redialFrom = async (cancel: AbortSignal) => {
           const at = engines.findIndex((engine) => engine.id === current!.engine.id)
-          const picked = await choose(engines.slice(Math.max(0, at)), cancel, instructions)
+          const picked = await choose(engines.slice(Math.max(0, at)), cancel)
           if (!picked.up) {
             const quota = dry(picked.passed)
             throw new ConnectError(
@@ -838,29 +777,15 @@ export default Plugin.define({
           return picked.up
         }
 
-        const taking = await choose(
-          engines,
-          abandoned,
-          () =>
-            prompt.text +
-            background(
-              previous,
-              "Your recent voice conversation with this user from earlier calls",
-              "previous_calls",
-              4_000,
-            ) +
-            background(history),
-        )
+        const taking = await choose(engines, abandoned)
         const first = taking.up
         current = taking.on
-        let { failure } = taking
-        if (!first && taking.exhausted && localSetup && mode === "conversation")
-          failure += '. Conversation mode needs Grok; direct mode ("mode": "direct") can use the local voice.'
+        const { failure } = taking
         if (!first || !current) {
           const quota = dry(taking.passed)
           localSetup?.close()
           if (quota) return error("unavailable", failure, quota)
-          if (taking.deaf && mode === "direct")
+          if (taking.deaf)
             return error("unavailable", failure || notSetUp(lists)!, {
               lack: hearingLack(lists),
               ...(taking.keyless ? { keyless: true } : {}),
@@ -885,442 +810,167 @@ export default Plugin.define({
         const switched = taking.passed.length > 0
         adopt(taking.passed)
         started = true
-        await ctx.storage.set(callsKey, count)
-        log?.write({ type: "start", callID, sessionID: input.sessionID, model, voice, connection, mode })
+        if (sessionID) await ctx.storage.set(callsKey, count)
+        log?.write({ type: "start", callID, sessionID, model, voice, connection })
 
         const polishable = async () => {
-          if (mode !== "direct") return false
           if (await findModel(ctx, options.polishModel)) return true
           void registration.events.emit("notice", { callID, message: UNAVAILABLE })
           return false
         }
 
-        if (mode === "direct") {
-          const unusable = input.settings?.polish && !(await findModel(ctx, options.polishModel))
-          const emitted: Emit = (name, data) => void registration.events.emit(name, data as never)
-          const opened = openDirect({
-            ctx,
-            callID,
-            // Asked at each decision: a voice may be enrolled or removed during the call.
-            screenOnly: () => ears.guarded(),
-            voiceChanges: () => ears.changes(),
-            sessionID,
-            page: input.page,
-            first,
-            redial: (cancelled) => redialFrom(cancelled, () => ""),
-            scrub,
-            level: levels(input.settings?.autoGain).speech,
-            hold: input.settings?.hold === undefined ? hold : input.settings.hold * 1_000,
-            polish: polisher(ctx, { wanted: options.polishModel, on: () => tuning.polish, log }),
-            emit: emitted,
-            log,
-            holds: (call) => active?.callID === call.callID,
-            release: () => {
-              active = undefined
-            },
-          })
-          // One may have been begun while this call was being set up.
-          stopReadings()
-          /** Has the stored choice say the voice that goes on, when the chosen one did not load. */
-          const keep = (failed: string, goesOn: string) =>
-            inTurn(async () => {
-              const { written, problem: broken } = await loadLists(ctx, options)
-              if (broken || chosen(written.speech)?.id !== failed) return
-              await saveLists(ctx, { ...written, speech: switchTo(written.speech, goesOn) })
-              active?.update?.((await loadLists(ctx, options)).lists)
-            })
-          voiced = ({ id, name, loading, failed }) => {
-            if (current?.engine.kind !== "local") return
-            using = {
-              engine: using.engine,
-              voice: name ?? using.voice,
-              ...heardAway(),
-              ...(loading ? { loading: loading.name, loadingID: loading.id } : {}),
-            }
-            if (!failed) return void registration.events.emit("using", { callID, ...using })
-            wrong("speech", failed.id, "failed", failed.reason)
-            const fallback = {
-              list: "speech" as const,
-              code: "notLoaded" as const,
-              from: failed.name,
-              to: using.voice,
-              reason: failed.reason,
-            }
-            log?.write({ type: "local", notLoaded: failed.id, reason: failed.reason })
-            const told = { callID, ...using, fallback }
-            // Told when the choice is put back, so that who reads the lists then finds it so.
-            void (id && id !== failed.id ? keep(failed.id, id) : Promise.resolve()).finally(
-              () => void registration.events.emit("using", told),
-            )
-          }
-          /** The change of engine under way: a later one takes its place. */
-          let switching: AbortController | undefined
-          let toward: string | undefined
-          const tell = (more: { switching?: string; moved?: boolean } = {}) =>
-            void registration.events.emit("using", { callID, ...using, ...more })
-          /** Takes the call to the first of `order`, and leaves it where it is when that cannot be. */
-          const move = async (order: Engine[]) => {
-            // The change under way is already to this one.
-            if (switching && order[0].id === toward) return
-            switching?.abort()
-            switching = undefined
-            if (order[0].id === current!.engine.id) {
-              opened.call.restore()
-              return tell()
-            }
-            const mine = new AbortController()
-            switching = mine
-            toward = order[0].id
-            const cancel = AbortSignal.any([mine.signal, opened.call.ended])
-            const from = current!.engine
-            tell({ switching: order[0].name })
-            const gone = !order.some((engine) => engine.id === from.id)
-            // Where the one it is on is switched off, any other will do; else only the one chosen.
-            const picked = await choose(gone ? order : [order[0]], cancel, () => "")
-            if (cancel.aborted || active?.callID !== callID) return picked.up?.close()
-            if (!picked.up) {
-              const code = picked.passed.at(-1)?.code ?? "failed"
-              const reason = picked.failure || NO_ENGINE
-              opened.call.restore()
-              return changed({ list: "engines", code, from: order[0].name, to: current!.engine.name, reason })
-            }
-            const went = await opened.call.move(picked.up, mine.signal, () => {
-              current = picked.on
-              using = { ...using, engine: picked.on.engine.name }
-            })
-            if (mine.signal.aborted) return
-            switching = undefined
-            // Hung up meanwhile: it stays where it is, and no change is under way any more.
-            if (!went) return tell()
-            adopt([])
-            tell({ moved: true })
-            for (const each of picked.passed)
-              changed({
-                list: "engines",
-                code: each.code,
-                from: each.name,
-                to: current!.engine.name,
-                reason: each.reason,
-              })
-          }
-          const update = (next: Filed) => {
-            lists = next
-            localSetup ??= localConfig(
-              ctx,
-              next,
-              options.detector,
-              input.names,
-              (state) => voiced?.(state),
-              options.keyterms,
-            )
-            localSetup?.update(next)
-            // Who listens may have changed, which decides what the strip says of where speech goes.
-            if (current && Boolean(using.toXai) !== Boolean(heardAway().toXai)) {
-              using = { engine: using.engine, voice: using.voice, ...heardAway() }
-              void registration.events.emit("using", { callID, ...using })
-            }
-            const able = eligible(next)
-            engines = able
-            const changedHead = able[0]?.id !== headID
-            headID = able[0]?.id
-            // The order behind the first is for the next time one is needed. A call that is only
-            // finishing a reading goes nowhere.
-            if (
-              opened.call.winding ||
-              !able.length ||
-              (!changedHead && able.some((engine) => engine.id === current!.engine.id))
-            )
-              return
-            void move(able).catch((cause: unknown) =>
-              log?.write({ type: "error", message: scrub(cause instanceof Error ? cause.message : String(cause)) }),
-            )
-          }
-          active = Object.assign(opened.call, { tuning, polishable, update })
-          return {
-            callID,
-            url: opened.relay.url,
-            token: opened.relay.token,
-            model,
-            voice,
-            mode,
-            engine: first.local ? ("local" as const) : ("cloud" as const),
-            switched,
-            using,
-            fallbacks,
-            call: count,
-            previous: [],
-            notices: [...(first.notice ? [first.notice] : []), ...(unusable ? [UNAVAILABLE] : [])],
-            ...(first.told?.length ? { codes: first.told.map((each) => each.code) } : {}),
-            ...(moved ? { moved } : {}),
-          }
-        }
-
-        const emit = (state: "closed" | "error", message?: string, code?: string, detail?: string) =>
-          void registration.events.emit("state", defined({ callID, state, message, code, detail }))
-        const notify = (message: string) => {
-          log?.write({ type: "error", message })
-          void registration.events.emit("notice", { callID, message })
-        }
-
-        let turns = previous.slice()
-        /** Events from Grok by type: the log has one line for the first of each repeated kind. */
-        const counts: Record<string, number> = {}
-        const logged = new Set<string>()
-        /** The connection to Grok and its turn-taking. Neither exists while it is being made again. */
-        let grok: Upstream | undefined
-        let line: Line | undefined
-        /** Microphone audio passed on to Grok, in milliseconds. */
-        let microphoneMs = 0
-        let reconnects = 0
-        /** What the user is saying, as far as it has been made out. */
-        let partial: string | undefined
-        /** What the connection that dropped left, until the next one takes it over. */
-        let rest: (Left & { cutOff: boolean }) | undefined
-        /** Listens for the user while nobody else does. */
-        let unheard = new Unheard(levels(input.settings?.autoGain).speech)
-        /** Stops a connection that is still being made when the call ends. */
-        const hangup = new AbortController()
-        // The coding session speaks through this, so that what it has to say while the
-        // connection is down is said on the next one.
-        const spoken = new HeldVoice()
-
-        const end = (reason?: string, failed = false, code?: string, detail?: string) => {
-          if (active !== entry) return
-          active = undefined
-          hangup.abort()
-          // How much microphone audio went to Grok and what came back tell a call nobody spoke
-          // in from one whose audio never arrived.
-          log?.write({
-            type: "end",
-            reason,
-            failed,
-            microphoneMs: Math.round(microphoneMs),
-            reconnects,
-            events: counts,
-          })
-          line?.close()
-          // Nothing took over what was still being played: it ends here.
-          if (rest) for (const text of heardOfLeft(rest, Date.now())) transcript("assistant", text, true)
-          rest = undefined
-          bridge.close()
-          grok?.close()
-          relay.close()
-          emit(failed ? "error" : "closed", reason, code, detail)
-        }
-        const relay = startRelay({
-          audio: (pcm) => {
-            // Nobody is listening while the connection is being made again.
-            if (!grok) return unheard.add(pcm)
-            // PCM16 mono at 24 kHz.
-            microphoneMs += pcm.length / 48
-            grok.audio(pcm)
-          },
-          closed: (reason, code) => end(reason, true, code),
-          dropped: () => notify("Some speech was dropped because the audio helper fell behind"),
-        })
-        const transcript = (role: "user" | "assistant", text: string, final: boolean) => {
-          if (role === "user") partial = final ? undefined : text
-          void registration.events.emit("transcript", { callID, role, text, final })
-          if (!final || !text) return
-          log?.write({ type: "turn", role, text })
-          // What was heard is what the coding session is given with the next request.
-          bridge.heard(role === "user" ? "user" : "grok", text)
-          turns = [...turns, { role, text }].slice(-LIMITS.turnsKept)
-          void ctx.storage
-            .set(
-              turnsKey,
-              turns.map((turn) => ({ role: turn.role, text: turn.text })),
-            )
-            .catch(() => undefined)
-        }
-        const bridge = new Bridge(
+        const unusable = input.settings?.polish && !(await findModel(ctx, options.polishModel))
+        const opened = openDirect({
           ctx,
-          sessionID!,
-          spoken,
-          {
-            task: (taskID, text, status, detail) =>
-              void registration.events.emit("task", defined({ callID, taskID, text, status, detail })),
-            activity: (scope, busy, label) =>
-              void registration.events.emit("activity", defined({ callID, scope, busy, label })),
-            error: notify,
-          },
-          log,
-        )
-        const entry: Call = {
           callID,
-          sessionID: sessionID!,
-          tuning,
-          polishable,
-          seenAt: Date.now(),
-          end,
-          say: (text) => bridge.say(text),
-        }
+          // Asked at each decision: a voice may be enrolled or removed during the call.
+          screenOnly: () => ears.guarded(),
+          voiceChanges: () => ears.changes(),
+          sessionID,
+          page: input.page,
+          first,
+          redial: redialFrom,
+          scrub,
+          level: levels(input.settings?.autoGain).speech,
+          hold: input.settings?.hold === undefined ? hold : input.settings.hold * 1_000,
+          polish: polisher(ctx, { wanted: options.polishModel, on: () => tuning.polish, log }),
+          emit: (name, data) => void registration.events.emit(name, data as never),
+          log,
+          holds: (call) => active?.callID === call.callID,
+          release: () => {
+            active = undefined
+          },
+        })
+        // One may have been begun while this call was being set up.
         stopReadings()
-        active = entry
-
-        /**
-         * Puts a connection to Grok into the call, with turn-taking of its own: who was asked
-         * what, who answered and what a reply may do all start from nothing. After a drop,
-         * `left` is what the connection before it left: speech to be heard out, and results owed.
-         */
-        const connect = (up: Upstream, left?: Left & { cutOff: boolean }) => {
-          const next = new Line({
-            send: (message) => {
-              log?.write({ type: "send", message })
-              up.send(message)
-            },
-            play: (pcm) => relay.send(pcm),
-            clear: () => {
-              log?.write({ type: "clear" })
-              relay.clear()
-            },
-            confirms: voiceToolConfirms,
-            acts: voiceToolActs,
-            reports: voiceToolReports,
-            tool: async (name, args, context) => {
-              log?.write({ type: "tool", name, arguments: args })
-              void registration.events.emit("activity", {
-                callID,
-                scope: "voice",
-                busy: true,
-                label: voiceToolLabel(name),
-              })
-              try {
-                const output = await runTool(bridge, name, args, context)
-                log?.write({ type: "tool-output", name, output })
-                return output
-              } catch (cause) {
-                log?.write({
-                  type: "tool-output",
-                  name,
-                  failed: cause instanceof Error ? cause.message : String(cause),
-                })
-                throw cause
-              } finally {
-                void registration.events.emit("activity", { callID, scope: "voice", busy: false })
-              }
-            },
-            transcript,
-            error: notify,
-            finished: (reason, code, detail) => end(reason, false, code, detail),
+        /** Has the stored choice say the voice that goes on, when the chosen one did not load. */
+        const keep = (failed: string, goesOn: string) =>
+          inTurn(async () => {
+            const { written, problem: broken } = await loadLists(ctx, options)
+            if (broken || chosen(written.speech)?.id !== failed) return
+            await saveLists(ctx, { ...written, speech: switchTo(written.speech, goesOn) })
+            active?.update?.((await loadLists(ctx, options)).lists)
           })
-          grok = up
-          line = next
-          if (left) {
-            next.adopt(left)
-            const opening = reconnected({
-              unanswered: left.unanswered || left.cutOff || unheard.spoke,
-              broken: left.broken,
-              hearing: left.speech.map((speech) => speech.text),
+        voiced.tell = ({ id, name, loading, failed }) => {
+          if (current?.engine.kind !== "local") return
+          using = {
+            engine: using.engine,
+            voice: name ?? using.voice,
+            ...heardAway(),
+            ...(loading ? { loading: loading.name, loadingID: loading.id } : {}),
+          }
+          if (!failed) return void registration.events.emit("using", { callID, ...using })
+          wrong("speech", failed.id, "failed", failed.reason)
+          const fallback = {
+            list: "speech" as const,
+            code: "notLoaded" as const,
+            from: failed.name,
+            to: using.voice,
+            reason: failed.reason,
+          }
+          log?.write({ type: "local", notLoaded: failed.id, reason: failed.reason })
+          const told = { callID, ...using, fallback }
+          // Told when the choice is put back, so that who reads the lists then finds it so.
+          void (id && id !== failed.id ? keep(failed.id, id) : Promise.resolve()).finally(
+            () => void registration.events.emit("using", told),
+          )
+        }
+        /** The change of engine under way: a later one takes its place. */
+        let switching: AbortController | undefined
+        let toward: string | undefined
+        const tell = (more: { switching?: string; moved?: boolean } = {}) =>
+          void registration.events.emit("using", { callID, ...using, ...more })
+        /** Takes the call to the first of `order`, and leaves it where it is when that cannot be. */
+        const move = async (order: Engine[]) => {
+          // The change under way is already to this one.
+          if (switching && order[0].id === toward) return
+          switching?.abort()
+          switching = undefined
+          if (order[0].id === current!.engine.id) {
+            opened.call.restore()
+            return tell()
+          }
+          const mine = new AbortController()
+          switching = mine
+          toward = order[0].id
+          const cancel = AbortSignal.any([mine.signal, opened.call.ended])
+          const from = current!.engine
+          tell({ switching: order[0].name })
+          const gone = !order.some((engine) => engine.id === from.id)
+          // Where the one it is on is switched off, any other will do; else only the one chosen.
+          const picked = await choose(gone ? order : [order[0]], cancel)
+          if (cancel.aborted || active?.callID !== callID) return picked.up?.close()
+          if (!picked.up) {
+            const code = picked.passed.at(-1)?.code ?? "failed"
+            const reason = picked.failure || NO_ENGINE
+            opened.call.restore()
+            return changed({ list: "engines", code, from: order[0].name, to: current!.engine.name, reason })
+          }
+          const went = await opened.call.move(picked.up, mine.signal, () => {
+            current = picked.on
+            using = { ...using, engine: picked.on.engine.name }
+          })
+          if (mine.signal.aborted) return
+          switching = undefined
+          // Hung up meanwhile: it stays where it is, and no change is under way any more.
+          if (!went) return tell()
+          adopt([])
+          tell({ moved: true })
+          for (const each of picked.passed)
+            changed({
+              list: "engines",
+              code: each.code,
+              from: each.name,
+              to: current!.engine.name,
+              reason: each.reason,
             })
-            log?.write({ type: "resumed", spoken: opening.spoken, owed: left.results.length })
-            if (opening.spoken) next.announce(opening.text)
-            else next.note(opening.text)
-            for (const result of left.results) next.result(result)
+        }
+        const update = (next: Filed) => {
+          lists = next
+          localSetup ??= localConfig(
+            ctx,
+            next,
+            options.detector,
+            input.names,
+            (state) => voiced.tell?.(state),
+            options.keyterms,
+          )
+          localSetup?.update(next)
+          // Who listens may have changed, which decides what the strip says of where speech goes.
+          if (current && Boolean(using.toXai) !== Boolean(heardAway().toXai)) {
+            using = { engine: using.engine, voice: using.voice, ...heardAway() }
+            void registration.events.emit("using", { callID, ...using })
           }
-          spoken.attach(next)
-          up.listen({
-            event: (event) => {
-              const name = event.kind === "other" ? event.type : event.kind
-              counts[name] = (counts[name] ?? 0) + 1
-              // One line per event, but only the first of each stream of audio or text.
-              const stream = event.kind === "audio" || event.kind === "assistant-delta" || event.kind === "user-partial"
-              const once = stream ? `${event.kind}:${event.itemID}` : event.kind === "other" ? event.type : undefined
-              if (!once) log?.write({ type: "event", ...event })
-              else if (!logged.has(once)) log?.write({ type: "event", name: once })
-              if (once) logged.add(once)
-              next.handle(event)
-            },
-            closed: (reason) => {
-              if (grok === up) dropped(reason)
-            },
-          })
+          const able = eligible(next)
+          engines = able
+          const changedHead = able[0]?.id !== headID
+          headID = able[0]?.id
+          // The order behind the first is for the next time one is needed. A call that is only
+          // finishing a reading goes nowhere.
+          if (
+            opened.call.winding ||
+            !able.length ||
+            (!changedHead && able.some((engine) => engine.id === current!.engine.id))
+          )
+            return
+          void move(able).catch((cause: unknown) =>
+            log?.write({ type: "error", message: scrub(cause instanceof Error ? cause.message : String(cause)) }),
+          )
         }
-
-        /**
-         * The connection to Grok is gone, which the service it goes through does to calls now
-         * and then. The call stays up, with its audio link and its coding session, while a new
-         * connection is made, a limited number of times.
-         */
-        const dropped = (reason: string) => {
-          if (active !== entry) return
-          // A call that was hanging up anyway has ended.
-          const leaving = spoken.leaving
-          if (leaving) return end(leaving.reason, false, leaving.code, leaving.detail)
-          if (reconnects >= LIMITS.reconnects)
-            return end(`The connection to Grok dropped: ${reason}`, true, "dropped", reason)
-          reconnects++
-          spoken.detach()
-          // What had arrived goes on playing; results that were not told in full are owed again.
-          const left = line?.leave() ?? { speech: [], playEnd: 0, results: [], unanswered: true, broken: false }
-          rest = { ...left, cutOff: partial !== undefined }
-          unheard = new Unheard(levels(input.settings?.autoGain).speech)
-          log?.write({
-            type: "dropped",
-            reason,
-            reconnect: reconnects,
-            playing: Math.max(0, Math.round(left.playEnd - Date.now())),
-            owed: left.results.length,
-            unanswered: rest.unanswered || rest.cutOff,
-            broken: left.broken,
-          })
-          line = undefined
-          grok = undefined
-          bridge.dropped()
-          if (partial) transcript("user", partial, true)
-          void registration.events.emit("link", { callID, state: "reconnecting", detail: reason })
-          void redial(reason)
-        }
-        const redial = async (reason: string) => {
-          let up: Upstream
-          try {
-            // One attempt: a service that is down is not waited for.
-            up = await redialFrom(
-              hangup.signal,
-              () =>
-                prompt.text +
-                background(
-                  turns,
-                  "This call so far, after your earlier calls with this user",
-                  "previous_calls",
-                  4_000,
-                ) +
-                background(history),
-            )
-          } catch (cause) {
-            if (active !== entry) return
-            const why = scrub(cause instanceof Error ? cause.message : String(cause))
-            log?.write({ type: "error", connection, message: why })
-            const detail = `${reason}. Connecting again failed: ${why}`
-            return end(`The connection to Grok dropped: ${detail}`, true, "dropped", detail)
-          }
-          if (active !== entry) return up.close()
-          log?.write({ type: "reconnected", reconnect: reconnects })
-          const left = rest
-          rest = undefined
-          connect(up, left)
-          // It may have closed again already, and the next attempt be under way.
-          if (active !== entry || grok !== up) return
-          void registration.events.emit("link", { callID, state: "restored" })
-          void bridge.reconnected()
-        }
-
-        connect(first)
-
+        active = Object.assign(opened.call, { tuning, polishable, update })
         return {
           callID,
-          url: relay.url,
-          token: relay.token,
+          url: opened.relay.url,
+          token: opened.relay.token,
           model,
           voice,
-          mode,
-          engine: "cloud" as const,
+          engine: first.local ? ("local" as const) : ("cloud" as const),
           switched,
           using,
           fallbacks,
           call: count,
-          previous: previous.slice(-8),
-          notices: [...(first.notice ? [first.notice] : []), ...prompt.notices],
+          notices: [...(first.notice ? [first.notice] : []), ...(unusable ? [UNAVAILABLE] : [])],
+          ...(first.told?.length ? { codes: first.told.map((each) => each.code) } : {}),
           ...(moved ? { moved } : {}),
         }
       },
@@ -1348,7 +998,7 @@ export default Plugin.define({
         const call = active
         if (!call?.replay || call.callID !== callID) return { started: false }
         const passage = await passageOf(ctx, sessionID, messageID)
-        if (!passage || active !== call || wanted !== turn) return { started: false }
+        if (!passage || active !== call || wanted !== turn || call.winding) return { started: false }
         sounding = turn
         call.replay(sessionID, messageID, readable(passage))
         return { started: true }
@@ -1364,7 +1014,7 @@ export default Plugin.define({
         if (!read.length) return { started: false, reason: "There is nothing in it to read aloud." }
         // In a call it goes to the call's own voice.
         if (call) {
-          if (active !== call || wanted !== readID) return { started: false }
+          if (active !== call || wanted !== readID || call.winding) return { started: false }
           sounding = readID
           call.replay!(sessionID, messageID, read)
           return { started: true }
@@ -1388,13 +1038,15 @@ export default Plugin.define({
         asked = readID
         const { lists } = await loadLists(ctx, options)
         const entry = lists.speech.find((each) => each.id === voice)
-        if (!entry || asked !== readID) return { started: false }
+        if (!entry) return { started: false }
+        const said = await sampleOf(entry, text)
+        if (asked !== readID) return { started: false }
         if (meetingOn()) return { started: false, code: "inMeeting" as const }
         const call = callID && active?.callID === callID ? active : undefined
         if (call) {
           // A voice added since the call began is not yet one of its own.
           call.update?.(lists)
-          if (!call.preview?.(voice, text, readID)) return { started: false, code: "inCall" as const }
+          if (!call.preview?.(voice, said, readID)) return { started: false, code: "inCall" as const }
           trying = readID
           return { started: true }
         }
@@ -1402,7 +1054,7 @@ export default Plugin.define({
         if (callID || callOn()) return { started: false, code: "inCall" as const }
         sounding = readID
         const speakers = () => [kept(speakerAmong(ctx, lists, voice), entry)]
-        const link = reader.start([text], JSON.stringify(["preview", entry]), speakers, speed, readID)
+        const link = reader.start([said], JSON.stringify(["preview", entry]), speakers, speed, readID)
         return { started: true, ...link }
       },
 
@@ -1424,17 +1076,10 @@ export default Plugin.define({
         return { active: true }
       },
 
-      say: async (input) => {
-        // In direct mode there is nobody to type to: the session's own prompt is right there.
-        if (!active?.say || active.callID !== input.callID) return { sent: false }
-        active.say(input.text)
-        return { sent: true }
-      },
-
       screen: async (input) => {
         if (!active?.screen || active.callID !== input.callID) return { known: false }
-        const { sessionID, remote, page, from } = input
-        active.screen(defined({ sessionID, remote, page, from }))
+        const { sessionID, remote, page, from, followUp } = input
+        active.screen(defined({ sessionID, remote, page, from, followUp }))
         return { known: true }
       },
 
@@ -1489,7 +1134,7 @@ export default Plugin.define({
       .catch((cause: unknown) => meetingLog?.write({ type: "error", message: String(cause) }))
 
     return async () => {
-      clearInterval(reaper)
+      stopWatching()
       reader.close()
       forgetCalls()
       ears.close()

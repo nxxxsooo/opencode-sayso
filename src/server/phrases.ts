@@ -1,5 +1,5 @@
 /**
- * The fixed words of direct mode, where no model listens: what the user can say to do
+ * The fixed words of a call, where no model listens: what the user can say to do
  * something on the call itself, what is not worth a message, and the few lines the call says
  * of its own accord. A phrase counts only when it is everything that was said in one stretch
  * of speech; inside a sentence the same words are just words.

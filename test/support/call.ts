@@ -1,5 +1,5 @@
 import { CallCore, type CallHost, type Location, type ServerEvent, type Started } from "../../gui/call/core"
-import { HelperError, type HelperCallbacks, type HelperLink, type MicrophoneAccess } from "../../gui/call/helper"
+import { HelperError, type HelperLink, type HelperListener, type MicrophoneAccess } from "../../gui/call/helper"
 import { english } from "../../gui/call/messages"
 import type { Timers } from "../../gui/call/timers"
 
@@ -72,9 +72,7 @@ export const STARTED: Started = {
   token: "one-time-token",
   model: "grok-voice-latest",
   voice: "claudia",
-  mode: "conversation",
   call: 1,
-  previous: [],
 }
 
 /** A call with everything around it faked: the server, the helper and the clock. */
@@ -96,7 +94,7 @@ export function fakeCall(options: { access?: MicrophoneAccess; audio?: CallHost[
     connect: async (): Promise<void> => {},
     close: async (): Promise<void> => {},
   }
-  let callbacks: HelperCallbacks = {}
+  let callbacks: HelperListener = {}
   let running = false
   const link = {
     access: () => (calls.push("helper.access"), helper.access()),
@@ -128,10 +126,9 @@ export function fakeCall(options: { access?: MicrophoneAccess; audio?: CallHost[
       ),
       stop: (callID) => (calls.push(`rpc.stop ${callID}`), server.stop()),
       alive: () => server.alive(),
-      say: async (_callID, text) => void calls.push(`rpc.say ${text}`),
       screen: async (_callID, screen) =>
         void calls.push(
-          `rpc.screen ${screen.sessionID ?? (screen.page ? `page ${screen.page.id} ${screen.page.agent}` : "none")}${screen.remote ? " (remote)" : ""}`,
+          `rpc.screen ${screen.sessionID ?? (screen.page ? `page ${screen.page.id} ${screen.page.agent}` : "none")}${screen.remote ? " (remote)" : ""}${screen.followUp ? ` ${screen.followUp}` : ""}`,
         ),
       draft: async (_callID, action, id) => void calls.push(`rpc.draft ${action} ${id}`),
       hold: async (_callID, open, _location, tap, stops) =>
@@ -179,23 +176,27 @@ export function fakeCall(options: { access?: MicrophoneAccess; audio?: CallHost[
     listening: () => listening,
     emit: (event: ServerEvent) => handler?.(event),
     /** An event from the helper. */
-    event: (event: { type: string } & Record<string, unknown>) => callbacks.onEvent?.(event),
+    event: (event: { type: string } & Record<string, unknown>) => callbacks.event?.(event),
     /** The helper process ends by itself. */
-    exit(code: number | null, stderr = "") {
+    exit(code: number | null, why = `exit code ${code}`) {
       running = false
-      callbacks.onExit?.(code, stderr)
+      callbacks.ended?.(code, why)
     },
     /** Starts a call and brings it up. */
+    /** Says this, as the helper would. */
+    says(event: { type: string } & Record<string, unknown>) {
+      callbacks.event?.(event)
+    },
     async live() {
       await core.start({ sessionID: "main", location: LOCATION })
-      callbacks.onEvent?.({ type: "audio", input: { name: "USB Microphone" }, output: { name: "MacBook Speakers" } })
+      callbacks.event?.({ type: "audio", input: { name: "USB Microphone" }, output: { name: "MacBook Speakers" } })
     },
     /** Level reports every 50 ms for this long, as the helper sends them. */
     async levels(ms: number, levels: { silent: boolean; input?: number; mic?: number; speaker?: number }) {
       for (let passed = 0; passed < ms; passed += 50) {
         // oxlint-disable-next-line no-await-in-loop
         await clock.advance(50)
-        callbacks.onEvent?.({ type: "levels", input: 0, mic: 0, speaker: 0, muted: core.state.muted, ...levels })
+        callbacks.event?.({ type: "levels", input: 0, mic: 0, speaker: 0, muted: core.state.muted, ...levels })
       }
     },
     denied(app = "OpenCode") {

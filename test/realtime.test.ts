@@ -12,8 +12,6 @@ import {
 import { closedPort, eventually, mockGrok, type MockGrok } from "./support/grok"
 
 const parse = (event: Record<string, unknown>) => parseEvent(JSON.stringify(event))
-const added = (item: Record<string, unknown>) =>
-  parse({ type: "conversation.item.added", previous_item_id: null, item })
 const failure = (attempt: Promise<unknown>) =>
   attempt.then(
     () => {
@@ -105,69 +103,6 @@ describe("event parsing", () => {
     ).toEqual({ kind: "response-done", responseID: "r3", status: "cancelled", detail: "turn_detected" })
   })
 
-  test("a function call", () => {
-    expect(
-      parse({
-        type: "response.function_call_arguments.done",
-        response_id: "r1",
-        item_id: "r1-call-c1",
-        call_id: "c1",
-        name: "main_send",
-        arguments: '{"text":"创建 hello.txt"}',
-      }),
-    ).toEqual({
-      kind: "tool-call",
-      responseID: "r1",
-      callID: "c1",
-      name: "main_send",
-      arguments: '{"text":"创建 hello.txt"}',
-    })
-    expect(parse({ type: "response.function_call_arguments.done", name: "main_send" })).toEqual({
-      kind: "other",
-      type: "response.function_call_arguments.done",
-    })
-  })
-
-  test("items Grok confirms, and which of them are typed messages", () => {
-    expect(added({ id: "out_1", type: "function_call_output", call_id: "c1", output: "ok" })).toEqual({
-      kind: "item-added",
-      itemID: "out_1",
-      typed: false,
-    })
-    expect(
-      added({
-        id: "x",
-        type: "message",
-        role: "user",
-        content: [{ type: "input_text", text: "[coding session] done" }],
-      }),
-    ).toEqual({ kind: "item-added", itemID: "x", typed: true })
-    expect(
-      added({ id: "u1", type: "message", role: "user", content: [{ type: "input_audio", transcript: "" }] }),
-    ).toEqual({
-      kind: "item-added",
-      itemID: "u1",
-      typed: false,
-    })
-    expect(added({ id: "r1", type: "message", role: "assistant", content: [] })).toEqual({
-      kind: "item-added",
-      itemID: "r1",
-      typed: false,
-    })
-  })
-
-  test("a truncation carries the text that remains", () => {
-    expect(
-      parse({
-        type: "conversation.item.truncated",
-        item_id: "r1",
-        content_index: 0,
-        audio_end_ms: 3067,
-        transcript: "任务已经发送。",
-      }),
-    ).toEqual({ kind: "truncated", itemID: "r1", text: "任务已经发送。" })
-  })
-
   test("errors in every shape seen", () => {
     expect(parse({ type: "error", error: { message: "bad request" } })).toEqual({
       kind: "error",
@@ -199,8 +134,7 @@ describe("wire format", () => {
   })
 
   test("the session asks for 24 kHz PCM both ways, server turn detection and live transcription", () => {
-    const tools = [{ type: "function", name: "main_send" }]
-    expect(sessionUpdate({ voice: "claudia", instructions: "Be brief.", tools })).toEqual({
+    expect(sessionUpdate({ voice: "claudia", instructions: "Be brief." })).toEqual({
       type: "session.update",
       session: {
         voice: "claudia",
@@ -217,7 +151,7 @@ describe("wire format", () => {
           },
           output: { format: { type: "audio/pcm", rate: 24_000 } },
         },
-        tools,
+        tools: [],
       },
     })
   })
@@ -236,7 +170,7 @@ describe("connecting", () => {
     grok?.stop()
     grok = undefined
   })
-  const session = { voice: "claudia", instructions: "Be brief.", tools: [] }
+  const session = { voice: "claudia", instructions: "Be brief." }
 
   test("the session is configured with the requested voice before the call starts", async () => {
     grok = mockGrok()

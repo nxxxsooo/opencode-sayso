@@ -1,7 +1,7 @@
 /**
  * The audio link to one window's helper: a loopback WebSocket that accepts a single client
  * holding the call's one-time token. Binary frames are PCM16 mono audio in both directions;
- * text frames are small JSON control messages for the helper.
+ * text frames are small JSON control messages.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto"
 
@@ -35,6 +35,8 @@ function authorized(header: string | null, token: string) {
 export function startRelay(handlers: {
   /** Microphone audio, in whole samples. */
   audio(pcm: Uint8Array): void
+  /** The audio from here on is from another microphone. */
+  microphone?(): void
   closed(reason: string, code: "helper-lost" | "helper-missing"): void
   /** Speech had to be dropped because the helper fell too far behind. */
   dropped?(): void
@@ -65,7 +67,14 @@ export function startRelay(handlers: {
         handlers.open?.()
       },
       message(_socket, data) {
-        if (typeof data === "string" || !data.length) return
+        if (typeof data === "string") {
+          if (data === '{"type":"microphone"}') {
+            half = undefined
+            handlers.microphone?.()
+          }
+          return
+        }
+        if (!data.length) return
         // A frame may end in the middle of a sample; Grok must get whole ones.
         let pcm: Uint8Array = data
         if (half !== undefined) {

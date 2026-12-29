@@ -8,6 +8,7 @@ import {
   NO_INPUT_AFTER,
   SPEAKING_TAIL,
 } from "../gui/call/core"
+import { HelperError, HelperLink } from "../gui/call/helper"
 import { MESSAGES } from "../gui/call/messages"
 import { MIC_KEY } from "../gui/call/mickey"
 import { spaceTalks } from "../gui/call/mickey"
@@ -41,12 +42,29 @@ describe("a microphone that delivers nothing", () => {
     await f.levels(50, { silent: false, input: 0.4 })
     expect(f.core.state.noInput).toBeUndefined()
     expect(f.notices().some((notice) => notice.includes("No sound"))).toBe(false)
-    expect(f.core.state.inputLevel).toBe(0.4)
+    expect(f.core.state.levels.input).toBe(0.4)
 
     // And again if it dies again.
     await f.levels(NO_INPUT_AFTER + 50, { silent: true })
     expect(f.core.state.noInput).toBe("USB Microphone")
     expect(f.toasts).toHaveLength(2)
+  })
+
+  test("is another device after a change: named afresh, and its silence counted from then", async () => {
+    const f = fakeCall()
+    await f.live()
+    await f.levels(NO_INPUT_AFTER + 100, { silent: true })
+    expect(f.core.state.noInput).toBe("USB Microphone")
+
+    f.says({ type: "microphone", name: "AirPods", rate: 24_000, channels: 1 })
+    expect(f.core.state.devices).toEqual({ input: "AirPods", output: "MacBook Speakers" })
+    expect(f.core.state.noInput).toBeUndefined()
+    expect(f.notices().some((notice) => notice.includes("No sound"))).toBe(false)
+
+    await f.levels(NO_INPUT_AFTER - 100, { silent: true })
+    expect(f.core.state.noInput).toBeUndefined()
+    await f.levels(200, { silent: true })
+    expect(f.core.state.noInput).toBe("AirPods")
   })
 
   test("is not confused with a quiet room, which noise suppression turns into silence", async () => {
@@ -95,7 +113,7 @@ describe("a microphone that delivers nothing", () => {
     await f.levels(NO_INPUT_AFTER + 50, { silent: true })
     await f.core.stop()
     expect(f.core.state.noInput).toBeUndefined()
-    expect(f.core.state.inputLevel).toBe(0)
+    expect(f.core.state.levels.input).toBe(0)
   })
 
   test("an older helper that does not say is never warned about", async () => {
@@ -141,7 +159,7 @@ describe("microphone access", () => {
     await starting
     expect(f.core.state.asking).toBeUndefined()
     expect(f.core.state.phase).toBe("live")
-    expect(f.calls.slice(3)).toEqual(["rpc.start main", "helper.connect"])
+    expect(f.calls.slice(3)).toEqual(["rpc.start main", "rpc.screen none", "helper.connect"])
   })
 
   test("answering no ends the attempt cleanly, with nothing started on the server", async () => {
@@ -161,6 +179,22 @@ describe("microphone access", () => {
     await f.core.start({ sessionID: "main", location: LOCATION })
     expect(f.core.state.phase).toBe("live")
     expect(f.calls).not.toContain("helper.access")
+  })
+
+  test("a helper of another version ends the attempt with what to do, and no call is asked of the server", async () => {
+    const f = fakeCall()
+    f.host.helper = ((make) => (callbacks) => {
+      const link = make(callbacks)
+      const error = new HelperError("protocol 2")
+      error.code = "helper-mismatch"
+      const ready = Promise.reject(error)
+      ready.catch(() => undefined)
+      return Object.assign(link, { ready })
+    })(f.host.helper)
+    await f.core.start({ sessionID: "main", location: LOCATION })
+    expect(f.core.state.error).toBe(MESSAGES.helperMismatch)
+    expect(f.calls.filter((call) => call.startsWith("rpc."))).toEqual([])
+    expect(f.running()).toBe(false)
   })
 
   test("a helper too old to say is started as before", async () => {
@@ -244,7 +278,7 @@ describe("push to talk", () => {
   })
 
   test("a press is said to stop a reading only once it is a hold", async () => {
-    const f = onTalkKey()
+    const f = walkie()
     await f.live()
     const holds = () => f.calls.filter((call) => call.startsWith("rpc.hold"))
     f.core.toggleMute()
@@ -317,17 +351,9 @@ describe("push to talk", () => {
   })
 })
 
-/** A direct call that waits for the key. */
-function onTalkKey() {
-  const f = fakeCall()
-  f.host.pushToTalk = () => true
-  f.server.start = async () => ({ ...STARTED, mode: "direct" as const })
-  return f
-}
-
 describe("a press never outlives the helper that watches it", () => {
   test("the key does nothing while the call is connecting and no helper is there", async () => {
-    const f = onTalkKey()
+    const f = walkie()
     const prepared = deferred<void>()
     const starting = f.core.start({ sessionID: "main", location: LOCATION, prepare: () => prepared.promise })
     f.core.micKey()
@@ -342,7 +368,7 @@ describe("a press never outlives the helper that watches it", () => {
   })
 
   test("the key opens no microphone while the call is connecting, though the helper is there", async () => {
-    const f = onTalkKey()
+    const f = walkie()
     const connected = deferred<void>()
     f.helper.connect = () => connected.promise
     const starting = f.core.start({ sessionID: "main", location: LOCATION })
@@ -359,7 +385,7 @@ describe("a press never outlives the helper that watches it", () => {
 
   for (const muted of [true, false]) {
     test(`a call started again while the key is held is ${muted ? "muted" : "open"}, as before the press`, async () => {
-      const f = onTalkKey()
+      const f = walkie()
       await f.live()
       if (!muted) f.core.toggleMute()
       f.core.micKey()
@@ -378,7 +404,7 @@ describe("a press never outlives the helper that watches it", () => {
   }
 
   test("a press while the call is ending opens nothing", async () => {
-    const f = onTalkKey()
+    const f = walkie()
     await f.live()
     const stopped = deferred<unknown>()
     f.server.stop = () => stopped.promise
@@ -390,7 +416,7 @@ describe("a press never outlives the helper that watches it", () => {
   })
 
   test("speech heard during a short press mutes again on release", async () => {
-    const f = onTalkKey()
+    const f = walkie()
     await f.live()
     f.core.micKey()
     await f.levels(100, { silent: false, mic: 0.6 })
@@ -433,7 +459,7 @@ describe("every way a call ends leaves nothing running", () => {
   test("the helper crashing", async () => {
     const f = fakeCall()
     await f.live()
-    f.exit(101, "thread 'audio-engine' panicked\nstream error")
+    f.exit(101, "stream error")
     await settle()
     expect(f.core.state.phase).toBe("error")
     expect(f.core.state.error).toBe("Audio stopped unexpectedly: stream error")
@@ -605,9 +631,7 @@ const STARTED_MOVED = {
   token: "one-time-token",
   model: "grok-voice-latest",
   voice: "claudia",
-  mode: "conversation" as const,
   call: 2,
-  previous: [],
   moved: true,
 }
 
@@ -618,13 +642,11 @@ describe("the connection to Grok dropping and being made again", () => {
     const f = fakeCall()
     await f.live()
     f.emit({ name: "transcript", callID: "call", role: "user", text: "Run the tests.", final: true })
-    f.emit({ name: "activity", callID: "call", scope: "voice", busy: true, label: "handing work to OpenCode" })
     await f.clock.advance(60_000)
     const liveAt = f.core.state.liveAt
 
     f.emit({ name: "link", callID: "call", state: "reconnecting", detail: "closed (1006)" })
-    expect(f.core.state).toMatchObject({ phase: "connecting", reconnecting: true, callID: "call" })
-    expect(f.core.state.voiceActivity).toBeUndefined()
+    expect(f.core.state).toMatchObject({ phase: "reconnecting", callID: "call" })
     expect(f.core.stage()).toBe("connecting")
     expect(f.notices().at(-1)).toBe(`error: ${DROPPED}. Reconnecting…`)
     expect(f.toasts).toEqual([{ message: `${DROPPED}. Reconnecting…`, kind: "reconnecting" }])
@@ -642,7 +664,7 @@ describe("the connection to Grok dropping and being made again", () => {
     ])
 
     f.emit({ name: "link", callID: "call", state: "restored" })
-    expect(f.core.state).toMatchObject({ phase: "live", reconnecting: false, liveAt })
+    expect(f.core.state).toMatchObject({ phase: "live", liveAt })
     // The new connection has not heard what was said before: the user may speak.
     expect(f.core.stage()).toBe("listening")
     expect(f.notices().at(-1)).toBe("info: Reconnected. Go on; you may have to repeat what you said last.")
@@ -667,7 +689,7 @@ describe("the connection to Grok dropping and being made again", () => {
       detail: "closed (1006). Connecting again failed: Grok refused the call (503)",
     })
     await settle()
-    expect(f.core.state).toMatchObject({ phase: "error", reconnecting: false })
+    expect(f.core.state).toMatchObject({ phase: "error" })
     expect(f.core.state.error).toBe(`${DROPPED}. Connecting again failed: Grok refused the call (503)`)
     over(f)
   })
@@ -678,7 +700,7 @@ describe("the connection to Grok dropping and being made again", () => {
     f.emit({ name: "link", callID: "call", state: "reconnecting", detail: "closed (1006)" })
     await f.core.stop()
     expect(f.calls.slice(-2)).toEqual(["rpc.stop call", "helper.close"])
-    expect(f.core.state).toMatchObject({ phase: "idle", reconnecting: false })
+    expect(f.core.state).toMatchObject({ phase: "idle" })
     // Word that it came back after all changes nothing.
     f.emit({ name: "link", callID: "call", state: "restored" })
     expect(f.core.state.phase).toBe("idle")
@@ -695,7 +717,7 @@ describe("the connection to Grok dropping and being made again", () => {
     f.emit({ name: "link", callID: "call", state: "reconnecting", detail: "closed (1006)" })
     connected.resolve()
     await starting
-    expect(f.core.state.phase).toBe("connecting")
+    expect(f.core.state.phase).toBe("reconnecting")
     f.emit({ name: "link", callID: "call", state: "restored" })
     expect(f.core.state.phase).toBe("live")
     await f.core.stop()
@@ -720,6 +742,7 @@ describe("starting a call again, as for another voice", () => {
     await f.core.restart({ voice: "eve", prepare: async (location) => void prepared.push(location.directory) })
     expect(f.calls.filter((call) => call.startsWith("rpc."))).toEqual([
       "rpc.start main",
+      "rpc.screen none",
       "rpc.stop call",
       "rpc.start main as eve",
     ])
@@ -739,7 +762,7 @@ describe("starting a call again, as for another voice", () => {
 })
 
 describe("what the call is doing", () => {
-  test("connecting, listening, thinking and speaking are told apart", async () => {
+  test("connecting, listening and speaking are told apart", async () => {
     const f = fakeCall()
     expect(f.core.stage()).toBe("idle")
     const connected = deferred<void>()
@@ -754,7 +777,7 @@ describe("what the call is doing", () => {
     f.emit({ name: "transcript", callID: "call", role: "user", text: "what time is it", final: false })
     expect(f.core.stage()).toBe("listening")
     f.emit({ name: "transcript", callID: "call", role: "user", text: "What time is it?", final: true })
-    expect(f.core.stage()).toBe("thinking")
+    expect(f.core.stage()).toBe("listening")
 
     f.emit({ name: "transcript", callID: "call", role: "assistant", text: "It is", final: false })
     f.event({ type: "levels", input: 0, mic: 0, speaker: 0.5, silent: false })
@@ -767,9 +790,7 @@ describe("what the call is doing", () => {
     await f.levels(400, { silent: false, speaker: 0 })
     expect(f.core.stage()).toBe("listening")
 
-    f.emit({ name: "activity", callID: "call", scope: "voice", busy: true, label: "Sending to the session" })
-    expect(f.core.stage()).toBe("thinking")
-    f.emit({ name: "activity", callID: "call", scope: "main", busy: true, label: "editing files" })
+    f.emit({ name: "activity", callID: "call", busy: true, label: "editing files" })
     expect(f.core.state.mainActivity).toBe("editing files")
   })
 })
@@ -836,13 +857,13 @@ describe("the strip while Grok is speaking", () => {
     f.emit({ name: "transcript", callID: "call", role: "user", text: "讲讲这个选项。", final: true })
     f.emit({ name: "transcript", callID: "call", role: "assistant", text: "它决定", final: false })
     const seen = await reply(f, 3)
-    expect(distinct(seen.map((view) => view.words))).toEqual(["ui.speaking / ui.speakingDetail"])
+    expect(distinct(seen.map((view) => view.words))).toEqual(["ui.reading / ui.speakingDetail"])
     expect(distinct(seen.map((view) => view.indicator))).toEqual(["voice"])
 
     // The reply has been heard to the end: the server closes the turn and the speaker is silent.
     f.emit({ name: "transcript", callID: "call", role: "assistant", text: "它决定重连几次。", final: true })
     await f.levels(400, { silent: false, speaker: 0 })
-    expect(shown(f).words).toBe("ui.listening / ui.listeningDetail")
+    expect(shown(f).words).toBe("ui.listening / ui.listeningDirect")
   })
 
   test("goes on saying so through a pause when a task or a notice came in the middle of the reply", async () => {
@@ -885,23 +906,22 @@ describe("the strip while Grok is speaking", () => {
     await f.live()
     f.core.toggleMute()
     const before = shown(f)
-    expect(before.words).toBe("ui.muted / ui.mutedDetail")
+    expect(before.words).toBe("ui.muted / ui.mutedDirect")
     f.emit({ name: "transcript", callID: "call", role: "assistant", text: "它决定", final: false })
     const seen = await reply(f, 3)
-    expect(distinct(seen.map((view) => view.words))).toEqual(["ui.muted / ui.mutedDetail"])
+    expect(distinct(seen.map((view) => view.words))).toEqual(["ui.muted / ui.mutedDirect"])
     expect(distinct(seen.map((view) => view.indicator))).toEqual(["voice"])
     f.emit({ name: "transcript", callID: "call", role: "assistant", text: "它决定重连几次。", final: true })
     await f.levels(400, { silent: false, speaker: 0 })
-    expect(shown(f)).toEqual({ words: "ui.muted / ui.mutedDetail", indicator: "flat" })
+    expect(shown(f)).toEqual({ words: "ui.muted / ui.mutedDirect", indicator: "flat" })
     f.core.toggleMute()
-    expect(shown(f).words).toBe("ui.listening / ui.listeningDetail")
+    expect(shown(f).words).toBe("ui.listening / ui.listeningDirect")
   })
 })
 
-/** A live call in which what is said goes to the session on screen. */
+/** A live call. */
 const direct = async () => {
   const f = fakeCall()
-  f.server.start = async () => ({ ...STARTED, mode: "direct" as const })
   await f.live()
   return f
 }
@@ -920,10 +940,9 @@ describe("a local call that listens with Grok", () => {
   })
 })
 
-describe("a direct call", () => {
+describe("a live call and what is said in it", () => {
   test("says where the words go, and tells the server what is on screen as it changes", async () => {
     const f = fakeCall()
-    f.server.start = async () => ({ ...STARTED, mode: "direct" as const })
     f.core.screen({ sessionID: "main" })
     await f.live()
     expect(f.notices().at(-1)).toBe(
@@ -943,7 +962,6 @@ describe("a direct call", () => {
 
   test("is told of a new session's page and what is chosen there, and passes on the session made for it", async () => {
     const f = fakeCall()
-    f.server.start = async () => ({ ...STARTED, mode: "direct" as const })
     const page = { id: "draft_1", directory: "/project", agent: "build" }
     f.core.screen({ page })
     await f.core.start({ page, location: LOCATION })
@@ -974,11 +992,17 @@ describe("a direct call", () => {
     expect(f.core.state.draft).toMatchObject({ state: "parked", reason: "failed", detail: "No model" })
   })
 
-  test("is not told about the screen in a conversation with Grok", async () => {
+  test("is told the follow-up behaviour as the call starts and when it changes", async () => {
     const f = fakeCall()
-    await f.live()
-    f.core.screen({ sessionID: "other" })
-    expect(f.calls.filter((call) => call.startsWith("rpc.screen"))).toEqual([])
+    f.core.followUp("queue")
+    f.core.screen({ sessionID: "main" })
+    await f.core.start({ sessionID: "main", location: LOCATION })
+    f.core.followUp("queue")
+    f.core.followUp("steer")
+    expect(f.calls.filter((call) => call.startsWith("rpc.screen"))).toEqual([
+      "rpc.screen main queue",
+      "rpc.screen main steer",
+    ])
   })
 
   test("shows what the user is saying, then that it is about to go, with the ways to send and to drop it", async () => {
@@ -1068,7 +1092,7 @@ describe("a direct call", () => {
 
   test("takes the voice of the engine it has moved to, by name and on its card", async () => {
     const f = fakeCall()
-    f.server.start = async () => ({ ...STARTED, mode: "direct" as const, engine: "local" as const, voice: "Aria" })
+    f.server.start = async () => ({ ...STARTED, engine: "local" as const, voice: "Aria" })
     await f.live()
     f.emit({ name: "link", callID: "call", state: "restored", engine: "cloud", voice: "claudia" })
     expect(f.core.state.voice).toBe("claudia")
@@ -1165,12 +1189,12 @@ describe("a direct call", () => {
 
   test("names the reading of an answer as that, and shows the session's work while it waits", async () => {
     const f = await direct()
-    f.emit({ name: "activity", callID: "call", scope: "main", busy: true, label: "running a command" })
+    f.emit({ name: "activity", callID: "call", busy: true, label: "running a command" })
     expect(shown(f).words).toBe("ui.listening / ui.opencode")
     f.emit({ name: "transcript", callID: "call", role: "assistant", text: "测试都通过了。", final: false })
     f.event({ type: "levels", input: 0, mic: 0, speaker: 0.5, silent: false })
     expect(shown(f)).toEqual({ words: "ui.reading / ui.opencode", indicator: "voice" })
-    f.emit({ name: "activity", callID: "call", scope: "main", busy: false })
+    f.emit({ name: "activity", callID: "call", busy: false })
     expect(shown(f).words).toBe("ui.reading / ui.speakingDetail")
   })
 
@@ -1337,7 +1361,7 @@ describe("hanging up while something is being read", () => {
     expect(f.calls).toContain("helper.deafen")
     expect(f.calls).not.toContain("helper.close")
     expect(f.core.active).toBe(true)
-    expect(f.core.state.hungUp).toBe(true)
+    expect(f.core.state.phase).toBe("reading")
     expect(shown(f)).toEqual({ words: "ui.finishingReading / ui.finishingDetail", indicator: "voice" })
     expect(actions(f)).toEqual(["stop"])
   })
@@ -1350,7 +1374,7 @@ describe("hanging up while something is being read", () => {
     await f.core.restart({})
     await turns()
     expect(f.calls.slice(before)).toEqual([])
-    expect(f.core.state.hungUp).toBe(true)
+    expect(f.core.state.phase).toBe("reading")
   })
 
   test("is over when the server says the passage has been read", async () => {
@@ -1358,7 +1382,7 @@ describe("hanging up while something is being read", () => {
     f.emit({ name: "state", callID: "call", state: "closed" })
     await turns()
     over(f)
-    expect(f.core.state.hungUp).toBeFalsy()
+    expect(f.core.state.phase).not.toBe("reading")
   })
 
   for (const [how, stop] of [
@@ -1378,7 +1402,7 @@ describe("hanging up while something is being read", () => {
     f.server.stop = async () => ({ stopped: true })
     await f.core.start({ sessionID: "main", location: LOCATION } as never)
     expect(f.calls).toContain("helper.close")
-    expect(f.core.state.hungUp).toBeFalsy()
+    expect(f.core.state.phase).not.toBe("reading")
   })
 
   test("whose end is told before the hang-up is answered, ends cleanly", async () => {
@@ -1408,14 +1432,14 @@ describe("hanging up while something is being read", () => {
     await starting
     expect(f.calls.filter((call) => call.startsWith("rpc.start"))).toHaveLength(2)
     expect(f.core.active).toBe(true)
-    expect(f.core.state.hungUp).toBeFalsy()
+    expect(f.core.state.phase).not.toBe("reading")
   })
 
   test("by voice, closes the microphone when the server says so", async () => {
     const f = await direct()
     f.emit({ name: "state", callID: "call", state: "reading" })
     expect(f.calls).toContain("helper.deafen")
-    expect(f.core.state.hungUp).toBe(true)
+    expect(f.core.state.phase).toBe("reading")
   })
 
   test("is just hanging up when nothing is being read", async () => {
@@ -1480,5 +1504,190 @@ describe("the space bar that talks from outside the strip", () => {
     expect(spaceTalks({ ...free, typing: true })).toBe(false)
     expect(spaceTalks({ ...free, dialog: true })).toBe(false)
     expect(spaceTalks({ ...free, talking: false })).toBe(false)
+  })
+})
+
+/** The real helper link, over a pipe the test answers on and can break. */
+function piped(f: ReturnType<typeof fakeCall>) {
+  const pipe = { broken: false }
+  f.host.helper = (callbacks) => {
+    const link = new HelperLink(callbacks, f.clock.timers)
+    const say = (event: Record<string, unknown>) => link.output(`${JSON.stringify(event)}\n`)
+    link.attach({
+      write(line) {
+        if (pipe.broken) throw new Error("audio helper is not running")
+        const { type, id } = JSON.parse(line) as { type: string; id: number }
+        if (type === "access") say({ type: "access", id, microphone: "allowed" })
+        if (type === "start") say({ type: "audio", id })
+        if (type === "connect") say({ type: "connected", id })
+        if (type === "close") link.exit(0)
+      },
+      kill: () => link.exit(null),
+    })
+    // A process says nothing before it has been handed over.
+    queueMicrotask(() => say({ type: "ready", protocol: 3 }))
+    return link
+  }
+  return pipe
+}
+
+/** A live call that was hung up while reading, whose helper is slow to go. */
+async function reading() {
+  const f = fakeCall()
+  await f.live()
+  f.emit({ name: "state", callID: "call", state: "reading" })
+  const gone = deferred<void>()
+  f.helper.close = () => gone.promise
+  return { f, gone }
+}
+
+describe("what arrives while a call is being taken down", () => {
+  test("a stop waits for the end already under way", async () => {
+    const { f, gone } = await reading()
+    f.emit({ name: "state", callID: "call", state: "closed" })
+    let stopped = false
+    void f.core.stop().then(() => (stopped = true))
+    await settle()
+    expect(stopped).toBe(false)
+    gone.resolve()
+    await settle()
+    expect(stopped).toBe(true)
+    expect(f.core.active).toBe(false)
+  })
+
+  test("a start waiting for the call to end returns when the interface goes meanwhile", async () => {
+    const f = fakeCall()
+    await f.live()
+    const gone = deferred<void>()
+    f.helper.close = () => gone.promise
+    void f.core.stop()
+    await settle()
+    let returned = false
+    void f.core.start({ sessionID: "main", location: LOCATION }).then(() => (returned = true))
+    void f.core.dispose()
+    await settle()
+    gone.resolve()
+    await settle()
+    expect(returned).toBe(true)
+  })
+
+  test("a broken helper pipe does not stop the call from ending", async () => {
+    const f = fakeCall()
+    const pipe = piped(f)
+    await f.live()
+    expect(f.core.state.phase).toBe("live")
+    f.core.micKey()
+    pipe.broken = true
+    void f.core.stop()
+    await settle()
+    // A helper that cannot be told to go is ended after a moment.
+    await f.clock.advance(5_000)
+    expect(f.core.state.phase).toBe("idle")
+  })
+
+  test("a broken helper pipe does not stop a hang-up from reaching the server", async () => {
+    const f = fakeCall()
+    const pipe = piped(f)
+    await f.live()
+    pipe.broken = true
+    void f.core.hangUp()
+    await settle()
+    // A helper that cannot be told to go is ended after a moment.
+    await f.clock.advance(5_000)
+    expect(f.calls).toContain("rpc.stop call")
+    expect(f.core.state.phase).toBe("idle")
+  })
+
+  test("a link that fails takes down the call the server has set up", async () => {
+    const f = fakeCall()
+    f.helper.connect = async () => {
+      throw new Error("the audio relay refused the helper")
+    }
+    await f.core.start({ sessionID: "main", location: LOCATION })
+    expect(f.calls).toContain("rpc.stop call")
+    expect(f.core.state.phase).toBe("error")
+    expect(f.core.state.error).toBe("the audio relay refused the helper")
+  })
+
+  test("a reading that ends before the hang-up is answered does not bring the call back", async () => {
+    const f = fakeCall()
+    await f.live()
+    const gone = deferred<void>()
+    const answered = deferred<unknown>()
+    f.helper.close = () => gone.promise
+    f.server.stop = () => answered.promise
+    void f.core.hangUp()
+    f.emit({ name: "state", callID: "call", state: "closed" })
+    answered.resolve({ reading: true })
+    await settle()
+    expect(f.core.state.phase).not.toBe("live")
+    gone.resolve()
+    await settle()
+    expect(f.core.state.phase).toBe("idle")
+  })
+
+  test("a second hang-up is not undone by the answer to the first", async () => {
+    const f = fakeCall()
+    await f.live()
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    f.server.stop = () => first.promise
+    void f.core.hangUp()
+    f.server.stop = () => second.promise
+    void f.core.hangUp()
+    first.resolve({ reading: true })
+    await settle()
+    expect(f.core.state.phase).toBe("closing")
+    second.resolve({})
+    await settle()
+    expect(f.core.state.phase).toBe("idle")
+  })
+
+  test("a heartbeat does not turn a failure into an orderly end", async () => {
+    const f = fakeCall()
+    await f.live()
+    const answered = deferred<unknown>()
+    f.server.stop = () => answered.promise
+    f.server.alive = async () => ({ active: false })
+    void f.core.stop("The microphone is gone")
+    await f.clock.advance(HEARTBEAT_EVERY)
+    answered.resolve({})
+    await settle()
+    expect(f.core.state.phase).toBe("error")
+    expect(f.core.state.error).toBe("The microphone is gone")
+  })
+
+  test("a restart does not revive a call that is ending", async () => {
+    const f = fakeCall()
+    await f.live()
+    void f.core.hangUp()
+    void f.core.restart({})
+    await settle()
+    expect(f.started).toHaveLength(1)
+    expect(f.core.state.phase).toBe("idle")
+  })
+
+  test("a hang-up during a restart withdraws it", async () => {
+    const f = fakeCall()
+    await f.live()
+    const answered = deferred<unknown>()
+    f.server.stop = () => answered.promise
+    void f.core.restart({})
+    void f.core.hangUp()
+    answered.resolve({})
+    await settle()
+    expect(f.started).toHaveLength(1)
+    expect(f.core.state.phase).toBe("idle")
+  })
+
+  test("a helper that goes in good order while connecting ends the attempt", async () => {
+    const f = fakeCall()
+    const opened = deferred<void>()
+    f.helper.start = () => opened.promise
+    void f.core.start({ sessionID: "main", location: LOCATION })
+    await settle()
+    f.exit(0)
+    await settle()
+    expect(f.core.active).toBe(false)
   })
 })

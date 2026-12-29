@@ -11,14 +11,12 @@ export const DEMOS = [
   "connecting",
   "asking",
   "listening",
-  "thinking",
   "speaking",
   "muted",
   "silent",
   "reconnecting",
   "error",
-  "elsewhere",
-  // A direct call: what is said goes to the session on screen, and its answer is read back.
+  // What is said goes to the session on screen, and its answer is read back.
   "direct",
   "direct-muted",
   "hearing",
@@ -53,24 +51,17 @@ export const DEMOS = [
 type Demo = (typeof DEMOS)[number]
 
 function entries(now: number, connected: string): Entry[] {
-  const turn = (id: string, kind: "user" | "assistant", text: string, ago: number, past = false): Entry => ({
-    id,
-    kind,
-    text,
-    arrivals: [],
-    final: true,
-    at: now - ago,
-    past,
-  })
   return [
-    turn("d1", "user", "昨天那个 README 改完了吗？", 0, true),
-    turn("d2", "assistant", "改完了，已经提交。", 0, true),
     { id: "d3", kind: "notice", text: connected, tone: "info", at: now - 95_000 },
-    turn("d4", "user", "帮我在项目里创建一个文件，名字叫 hello.txt，内容写 hello。", 90_000),
-    turn("d5", "assistant", "好的，我来让 coding session 创建这个文件。", 86_000),
     { id: "d6", kind: "task", taskID: "t1", text: "创建 hello.txt，内容为 hello", status: "done", at: now - 85_000 },
-    turn("d7", "assistant", "搞定了，hello.txt 已经创建好，内容也核对过了。", 60_000),
-    turn("d8", "user", "再看一下 package.json 里有没有 test script。", 20_000),
+    {
+      id: "d7",
+      kind: "assistant",
+      text: "搞定了，hello.txt 已经创建好，内容也核对过了。",
+      arrivals: [],
+      final: true,
+      at: now - 60_000,
+    },
     {
       id: "d9",
       kind: "task",
@@ -414,20 +405,17 @@ export function demoState(
     voice: "claudia",
     model: "grok-voice-latest",
     call: 2,
-    muted: false,
     startedAt: started - 97_000,
     liveAt: started - 95_000,
-    inputLevel: 0.05,
-    micLevel: 0,
-    speakerLevel: 0,
-    queued: 0,
+    muted: false,
+    levels: { input: 0.05, sent: 0, speaker: 0 },
     devices: { input: "MacBook Pro Microphone", output: "MacBook Pro Speakers" },
     // As the server names what the session is doing.
     mainActivity: "reading files",
-    entries: entries(started, text("connected")),
+    entries: entries(started, text("connectedDirect")),
     revision: 1,
   }
-  // A direct call so far: each message as the task it became, and each passage that was read.
+  // A call so far: each message as the task it became, and each passage that was read.
   const said: Entry[] = [
     { id: "d11", kind: "notice", text: text("connectedDirect"), tone: "info", at: started - 95_000 },
     {
@@ -471,7 +459,6 @@ export function demoState(
   const returns = new Date(2026, 11, 26, 4, 1).getTime()
   const dropped = text("failureDropped", { detail: "closed (1006)" })
   const fallen: Partial<CallState> = {
-    mode: "direct",
     engine: "local",
     switched: true,
     using: { engine: local, voice: "Aria" },
@@ -482,20 +469,18 @@ export function demoState(
   const states: Record<Demo, Partial<CallState>> = {
     connecting: { phase: "connecting", liveAt: 0, entries: [], mainActivity: undefined, devices: undefined },
     asking: { phase: "connecting", liveAt: 0, entries: [], mainActivity: undefined, asking: "OpenCode" },
-    listening: { inputLevel: 0.12 },
-    thinking: { voiceActivity: "Sending to the session" },
+    listening: { levels: { input: 0.12, sent: 0, speaker: 0 } },
     // Heard this instant, whenever the picture is taken.
-    speaking: { speakerLevel: 0.62, spokeAt: Number.MAX_SAFE_INTEGER },
+    speaking: { levels: { input: 0.05, sent: 0, speaker: 0.62 }, spokeAt: Number.MAX_SAFE_INTEGER },
     muted: { muted: true },
     silent: {
-      inputLevel: 0,
+      levels: { input: 0, sent: 0, speaker: 0 },
       noInput: "USB Microphone",
       devices: { input: "USB Microphone", output: "MacBook Pro Speakers" },
       entries: [...live.entries, { id: "d10", kind: "notice", text: noSound, tone: "error", at: started }],
     },
     reconnecting: {
-      phase: "connecting",
-      reconnecting: true,
+      phase: "reconnecting",
       mainActivity: undefined,
       entries: [
         ...live.entries,
@@ -523,11 +508,9 @@ export function demoState(
         },
       ],
     },
-    elsewhere: {},
     voices: { ...fallen, fallbacks: undefined, switched: false, mainActivity: undefined, entries: said },
     "voices-more": { ...fallen, fallbacks: undefined, switched: false, mainActivity: undefined, entries: said },
     "voices-grok": {
-      mode: "direct",
       using: { engine: "Grok", voice: "Claudia" },
       mainActivity: undefined,
       entries: said,
@@ -537,13 +520,12 @@ export function demoState(
     "local-note": { ...fallen, note: fallen.fallbacks?.[0], mainActivity: undefined, entries: said },
     "local-reading": {
       ...fallen,
-      speakerLevel: 0.62,
+      levels: { input: 0.05, sent: 0, speaker: 0.62 },
       spokeAt: Number.MAX_SAFE_INTEGER,
       mainActivity: undefined,
       entries: said,
     },
     "left-out": {
-      mode: "direct",
       mainActivity: undefined,
       entries: said,
       // Held on the strip for the picture: it is dated ahead.
@@ -561,17 +543,15 @@ export function demoState(
     "told-hearing": told("hearingInstead"),
     "told-local": told("localUnreachable"),
     "quota-ended": ended(text("failureNoQuotaUntil", { time: clockTime(returns) })),
-    direct: { mode: "direct", inputLevel: 0.12, mainActivity: undefined, entries: said },
-    "direct-muted": { mode: "direct", muted: true, mainActivity: undefined, entries: said },
+    direct: { levels: { input: 0.12, sent: 0, speaker: 0 }, mainActivity: undefined, entries: said },
+    "direct-muted": { muted: true, mainActivity: undefined, entries: said },
     hearing: {
-      mode: "direct",
-      inputLevel: 0.4,
+      levels: { input: 0.4, sent: 0, speaker: 0 },
       mainActivity: undefined,
       entries: said,
       draft: { id: "demo", state: "speaking", text: "再看一下 package.json 里有没有" },
     },
     holding: {
-      mode: "direct",
       mainActivity: undefined,
       entries: said,
       draft: {
@@ -582,7 +562,6 @@ export function demoState(
       },
     },
     parked: {
-      mode: "direct",
       mainActivity: undefined,
       entries: said,
       draft: {
@@ -593,8 +572,7 @@ export function demoState(
       },
     },
     reading: {
-      mode: "direct",
-      speakerLevel: 0.62,
+      levels: { input: 0.05, sent: 0, speaker: 0.62 },
       spokeAt: Number.MAX_SAFE_INTEGER,
       mainActivity: undefined,
       entries: [
@@ -612,7 +590,7 @@ export function demoState(
   }
   const state: CallState = { ...live, ...states[demo] }
   return () => {
-    state.sessionID = demo === "elsewhere" ? "demo-other-session" : session()
+    state.sessionID = session()
     return state
   }
 }

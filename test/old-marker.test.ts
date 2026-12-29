@@ -1,17 +1,13 @@
 import { expect, test } from "bun:test"
 
-import { expand } from "../src/server/handoff"
+import { expand, instructions } from "../src/server/handoff"
 
-test("a message sent under the old name keeps what was said on the call for the model", () => {
+test("a message sent under the old name is still told to the model as a spoken one", () => {
   for (const key of ["saySo", "openCodeLive"]) {
-    const messages: unknown[] = [
-      {
-        role: "user",
-        content: [{ type: "text", text: "go on" }],
-        metadata: { [key]: { call: { transcript: [{ speaker: "user", text: "said before" }], direct: true } } },
-      },
+    const messages = [
+      { role: "user", content: [{ type: "text", text: "go on" }], metadata: { [key]: { call: { direct: true } } } },
     ]
     expand(messages)
-    expect(JSON.stringify(messages[0])).toContain("said before")
+    expect(messages[0].content[1].text).toBe(instructions({ joined: false }))
   }
 })

@@ -628,3 +628,24 @@ describe("the models of the Speech tab", () => {
     expect(waiting).toEqual([])
   })
 })
+
+test("a trial and the states of the entries are given 60 seconds", async () => {
+  const given: [string, number | undefined][] = []
+  const lists = await data()
+  const page = new Page(
+    {
+      now: () => 1_000,
+      async call<T>(method: string, _input: Record<string, unknown>, timeout?: number) {
+        given.push([method, timeout])
+        return (method === "lists" ? lists : { states: {}, ready: true, ms: 0 }) as T
+      },
+    },
+    () => {},
+  )
+  await page.refresh(true)
+  await page.test("speech", "qwen")
+  expect(given.filter(([method]) => method === "states" || method === "test")).toEqual([
+    ["states", 60],
+    ["test", 60],
+  ])
+})

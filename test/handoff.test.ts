@@ -4,7 +4,7 @@ import { expand, instructions, opening, spokenPassage } from "../src/server/hand
 
 describe("a message spoken on a direct call, for the coding agent", () => {
   test("is said to be speech as transcribed, with a passage to be read by a voice, and no word of Grok", () => {
-    const told = instructions({ transcript: [], direct: true })
+    const told = instructions({})
     expect(told).toContain("spoken by the user on a voice call")
     expect(told).toContain("a word may be misheard")
     expect(told).toContain("A voice reads this paragraph to the user word for word, and nothing else of your answer")
@@ -14,14 +14,14 @@ describe("a message spoken on a direct call, for the coding agent", () => {
     expect(told).not.toContain("Grok")
     expect(told).not.toContain("<call_transcript>")
     expect(told).not.toContain("carry on with that work")
-    expect(instructions({ transcript: [], direct: true, joined: true })).toContain("carry on with that work")
+    expect(instructions({ joined: true })).toContain("carry on with that work")
   })
 
   test("reaches the model with the message, and leaves the stored words alone", () => {
     const stored = {
       role: "user",
       content: [{ type: "text", text: "帮我跑一遍测试。" }],
-      metadata: { saySo: { taskID: "task_1", call: { transcript: [], direct: true, joined: false } } },
+      metadata: { saySo: { taskID: "task_1", call: { direct: true, joined: false } } },
     }
     const typed = { role: "user", content: [{ type: "text", text: "typed" }] }
     const messages: unknown[] = [typed, stored]
@@ -30,7 +30,7 @@ describe("a message spoken on a direct call, for the coding agent", () => {
     expect(stored.content).toHaveLength(1)
     const sent = (messages[1] as typeof stored).content
     expect(sent[0].text).toBe("帮我跑一遍测试。")
-    expect(sent[1].text).toBe(instructions({ transcript: [], direct: true }))
+    expect(sent[1].text).toBe(instructions({}))
   })
 })
 

@@ -1,4 +1,4 @@
-import type { Clock } from "../../src/server/line"
+import type { Clock } from "../../src/server/clock"
 
 /** Time that moves only when a test says so. */
 export class FakeClock implements Clock {
@@ -34,7 +34,7 @@ export class FakeClock implements Clock {
 /** Lets pending promise callbacks run. */
 export async function flush() {
   for (let turn = 0; turn < 20; turn++) {
-    // Each turn drains one round of promise callbacks; the rounds are sequential by design.
+    // What one turn settles may queue more, which the next turn lets run.
     // oxlint-disable-next-line no-await-in-loop
     await Promise.resolve()
   }

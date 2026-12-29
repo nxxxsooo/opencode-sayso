@@ -11,6 +11,16 @@ import type { Speaker } from "./speak"
 
 const PIECE = 4_800
 
+/** Said by a voice whose recording is in Chinese: in another language it does not sound like itself. */
+const CHINESE = "你好，这是我的声音。测试都通过了，我把结果念给你听。"
+
+/** What a voice says when it is tried: `text`, unless its recording is in Chinese and `text` is not. */
+export async function sampleOf(entry: Speech, text: string) {
+  if (entry.kind !== "voice" || !entry.found || !("refText" in entry.found) || /\p{Script=Han}/u.test(text)) return text
+  const said = await readFile(entry.found.refText, "utf8").catch(() => "")
+  return /\p{Script=Han}/u.test(said) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(said) ? CHINESE : text
+}
+
 export function kept(speaker: Speaker, entry: Speech, directory = path.join(stateDirectory(), "previews")): Speaker {
   // Only of these is it known when the recording, or the trained model's weights, have changed.
   if ((entry.kind !== "voice" && entry.kind !== "speaker") || !entry.found) return speaker

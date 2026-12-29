@@ -4,7 +4,7 @@
  */
 import ui from "@opencode/ui"
 
-import { replying } from "../call/core"
+import { audible, connecting, replying } from "../call/core"
 import type { CallState, Setup, Stage } from "../call/core"
 import type { Settings, SettingsKey } from "../settings"
 import { FPS, buddy, poseOf } from "./buddy"
@@ -16,7 +16,6 @@ import {
   buttonView,
   lastMarked,
   moreMenu,
-  offersFresh,
   reading,
   readerName,
   smooth,
@@ -89,8 +88,6 @@ export interface ViewActions {
   /** Reads an answer's passage again. Without it the menu does not offer that. */
   readAgain?(sessionID: string, messageID: string): void
   openTranscript(): void
-  goToCall(): void
-  startFresh(): void
   onSettings(next: Settings, changed: SettingsKey[]): void
   /** `id` is the message that was on the strip that was clicked. */
   sendDraft(id?: string): void
@@ -165,7 +162,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     const state = source.state()
     // Muted, the levels matter only while a reply is said, which they alone can tell: no listener
     // hears of them, so the strip keeps looking from the moment a reply is open.
-    return state.phase === "live" && (!state.muted || source.stage() === "speaking" || replying(state))
+    return audible(state) && (!state.muted || source.stage() === "speaking" || replying(state))
   }
 
   const running = () => !disposed && metering() && unseen < UNSEEN_FRAMES
@@ -190,7 +187,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     task.defer(async () => {
       while (running()) {
         const state = source.state()
-        const heard = source.stage() === "speaking" ? state.speakerLevel : state.inputLevel || state.micLevel
+        const heard = source.stage() === "speaking" ? state.levels.speaker : state.levels.input || state.levels.sent
         level = smooth(level, heard)
         frame++
         move()
@@ -225,7 +222,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     return Popover.Toggle({ id: VOICE_POPOVER, anchorKey, triggerKey, side: "top", align: "end", gap: 16, offset: 13 })
   }
 
-  /** The answer on screen that a direct call can be asked to read once more. */
+  /** The answer on screen that a call can be asked to read once more. */
   function toReadAgain() {
     const sessionID = source.currentSession()
     if (!actions.readAgain || !sessionID || source.remote() || !reading(source.state())) return undefined
@@ -236,8 +233,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
   /** The host's menu has the arrow keys and Escape, and gives the focus back to the button. */
   function openMore(anchorKey: string, meeting: boolean) {
     const again = toReadAgain()
-    const direct = source.state().mode === "direct"
-    const items = moreMenu({ again: !!again, direct, start: source.canCall().ok, meeting }, t)
+    const items = moreMenu({ again: !!again, meeting }, t)
     task.spawn(async () => {
       const picked = (await Menu.OpenAsync({
         anchorKey,
@@ -251,18 +247,14 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
       else if (picked === "again" && again) actions.readAgain?.(again.sessionID, again.messageID)
       else if (picked === "voice") openVoices(anchorKey)
       else if (picked === "transcript") actions.openTranscript()
-      else if (picked === "restart") actions.startFresh()
       else if (picked === "settings") openVoices(anchorKey)
     })
   }
 
   function button(view: View, props: { sessionId?: string }) {
     const state = source.state()
-    const elsewhere =
-      state.mode !== "direct" && !!state.sessionID && !!props.sessionId && state.sessionID !== props.sessionId
     const meeting = source.meeting(props.sessionId)
-    const shown =
-      meeting ?? buttonView(state, source.canCall(), t, elsewhere ? title() || t("ui.otherSession") : undefined)
+    const shown = meeting ?? buttonView(state, source.canCall(), t)
     const run = () => (meeting ? actions.endMeeting() : shown.kind === "idle" ? actions.toggle() : actions.hangUp())
     return view.Memo(
       "opencode-sayso-button",
@@ -310,7 +302,6 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
   function levelLabel(shown: StripView) {
     if (shown.indicator !== "voice") return t("ui.level")
     const state = source.state()
-    if (state.mode !== "direct") return t("ui.voiceLevel")
     return t("ui.voiceLevelNamed", { voice: readerName(state, source.setup()?.voice) })
   }
 
@@ -366,8 +357,6 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     switch (action) {
       case "meeting":
         return icon("listen", t("ui.toMeeting"), actions.switchToMeeting)
-      case "goToCall":
-        return text(t("ui.goToCall"), actions.goToCall, { variant: "neutral" })
       case "send": {
         const id = source.state().draft?.id
         return text(t("ui.send"), () => actions.sendDraft(id), { variant: "neutral", label: t("ui.sendHelp") })
@@ -455,9 +444,8 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     still = !!view.reducedMotion
     if (metering()) animate()
     const sessionID = props.draft ? undefined : (props.sessionId ?? source.currentSession())
-    const { mode, liveAt, sent, leftOut } = source.state()
-    const ends =
-      mode === "direct" ? [liveAt && liveAt + INTRO_MS, sent && sent.at + SENT_MS, leftOut && leftOut.at + LEFT_MS] : []
+    const { liveAt, sent, leftOut } = source.state()
+    const ends = [liveAt && liveAt + INTRO_MS, sent && sent.at + SENT_MS, leftOut && leftOut.at + LEFT_MS]
     const next = Math.min(...ends.map((end) => (end ?? 0) - Date.now()).filter((left) => left > 0))
     clearTimeout(lapse)
     if (Number.isFinite(next)) lapse = setTimeout(() => changed.Fire(), next)
@@ -542,14 +530,6 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
   }
 
   function entry(view: View, item: TranscriptItem) {
-    const opacity = item.dim ? 0.55 : 1
-    if (item.type === "divider") {
-      return ui.row({ key: item.key, w: "full", gap: 8, align: "center", py: 4 }, [
-        ui.box({ grow: 1, h: 1, fill: "border-weak" }),
-        ui.text(item.text, { size: 11, color: "text-weaker", noWrap: true }),
-        ui.box({ grow: 1, h: 1, fill: "border-weak" }),
-      ])
-    }
     if (item.type === "notice") {
       const { keep } = item
       const line = ui.text(item.text, {
@@ -561,7 +541,6 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         textAlign: "center",
         wrap: true,
         selectable: true,
-        opacity,
       })
       if (!keep) return line
       return ui.col({ key: item.key, w: "full", gap: 4, align: "center" }, [
@@ -578,7 +557,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     }
     if (item.type === "task") {
       const mark = TASK_ICONS[item.status]
-      return ui.row({ key: item.key, w: "full", gap: 8, px: 10, py: 8, radius: 8, border: "border-weak", opacity }, [
+      return ui.row({ key: item.key, w: "full", gap: 8, px: 10, py: 8, radius: 8, border: "border-weak" }, [
         ui.box({ w: 16, h: 17, center: true }, [mark ? ui.icon(mark[0], { size: 14, color: mark[1] }) : ui.loader({})]),
         ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
           ui.text(item.text, { w: "full", size: 12, lineHeight: 17, wrap: true, selectable: true }),
@@ -602,7 +581,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
       wrap: true,
       selectable: true,
     })
-    return ui.col({ key: item.key, w: "full", gap: 4, align: mine ? "end" : "start", opacity }, [
+    return ui.col({ key: item.key, w: "full", gap: 4, align: mine ? "end" : "start" }, [
       ui.text(item.speaker, { size: 11, weight: "medium", color: "text-weaker" }),
       mine
         ? ui.row({ w: "full", justify: "end" }, [
@@ -622,10 +601,10 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
         const items = transcriptItems(
           state.entries,
           t,
-          state.mode === "direct" ? readerName(state, source.setup()?.voice) : undefined,
-          state.phase === "live" || state.phase === "connecting" ? state.callID : undefined,
+          readerName(state, source.setup()?.voice),
+          audible(state) || connecting(state) ? state.callID : undefined,
         )
-        const active = state.phase === "connecting" || state.phase === "live"
+        const active = connecting(state) || audible(state)
         const stage = source.stage()
         const status =
           stage === "idle"
@@ -633,7 +612,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
             : stage === "error"
               ? t("failed")
               : stage === "connecting"
-                ? t(state.reconnecting ? "ui.reconnecting" : "ui.connecting")
+                ? t(state.phase === "reconnecting" ? "ui.reconnecting" : "ui.connecting")
                 : stage === "closing"
                   ? t("ui.ending")
                   : state.muted
@@ -659,18 +638,6 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
             variant: "ghost-muted",
             onPress: press(view, () => openVoices("opencode-sayso-panel-settings")),
           }),
-          offersFresh(state)
-            ? ui.iconButton({
-                key: "opencode-sayso-panel-fresh",
-                icon: "new-session",
-                label: t("ui.startFresh"),
-                help: t("ui.startFresh"),
-                size: "small",
-                variant: "ghost-muted",
-                disabled: !can.ok,
-                onPress: press(view, actions.startFresh),
-              })
-            : null,
           active
             ? hangUp(view, "opencode-sayso-panel-call")
             : ui.button({

@@ -1,6 +1,6 @@
 /**
  * Grok realtime wire contract: the WebSocket, its session configuration and its events.
- * Everything xAI-specific about the protocol lives here and in line.ts.
+ * Everything xAI-specific about the protocol lives here and in wire.ts.
  */
 
 import type { Judgement } from "./ears"
@@ -24,10 +24,6 @@ export type GrokEvent =
   | { kind: "speech-stopped"; itemID?: string; audioEndMs?: number }
   /** Grok has taken a stretch of speech in as a turn. It starts its answer with this. */
   | { kind: "committed"; itemID?: string }
-  /** The conversation now holds this item. `typed` marks a text message from the user's side. */
-  | { kind: "item-added"; itemID: string; typed: boolean }
-  /** An assistant item was cut to what was heard; `text` is the part that remains. */
-  | { kind: "truncated"; itemID: string; text?: string }
   | { kind: "response-created"; responseID: string }
   | { kind: "response-done"; responseID: string; status: string; detail?: string }
   | { kind: "audio"; responseID: string; itemID: string; audio: string }
@@ -42,7 +38,6 @@ export type GrokEvent =
   | { kind: "user-phrase"; itemID: string; text: string; voice?: Judgement }
   /** The words of a stretch of speech could not be taken down. Only the local voice reports this. */
   | { kind: "user-unheard"; itemID: string }
-  | { kind: "tool-call"; responseID: string; callID: string; name: string; arguments: string }
   /** `code` names the message for interfaces that put it in their own words. */
   | { kind: "error"; message: string; code?: string }
   | { kind: "other"; type: string }
@@ -102,18 +97,6 @@ export function parseEvent(payload: string, secrets: readonly string[] = []): Gr
       }
     case "input_audio_buffer.committed":
       return { kind: "committed", itemID: itemID || undefined }
-    case "conversation.item.added":
-    case "conversation.item.created": {
-      const item = record(event.item)
-      const id = text(item?.id)
-      if (!item || !id) return other
-      const content = Array.isArray(item.content) ? item.content : []
-      const typed =
-        item.type === "message" && item.role === "user" && content.some((part) => record(part)?.type === "input_text")
-      return { kind: "item-added", itemID: id, typed }
-    }
-    case "conversation.item.truncated":
-      return itemID ? { kind: "truncated", itemID, text: text(event.transcript) } : other
     case "response.created":
       return responseID ? { kind: "response-created", responseID } : other
     case "response.done": {
@@ -135,16 +118,6 @@ export function parseEvent(payload: string, secrets: readonly string[] = []): Gr
       // Grok repeats each partial as a "completed" event that is still in progress.
       if (typeof event.transcript !== "string" || event.status === "in_progress") return other
       return { kind: "user-transcript", itemID, text: event.transcript }
-    case "response.function_call_arguments.done":
-      return typeof event.name === "string" && typeof event.call_id === "string"
-        ? {
-            kind: "tool-call",
-            responseID,
-            callID: event.call_id,
-            name: event.name,
-            arguments: text(event.arguments) ?? "",
-          }
-        : other
     case "error": {
       const error = record(event.error)
       return {
@@ -171,7 +144,6 @@ export function realtimeURL(baseURL: string, model: string) {
 export interface SessionConfig {
   voice: string
   instructions: string
-  tools: readonly unknown[]
   /** Quiet after which a stretch of speech is taken as over, in milliseconds. Grok's own by default. */
   silence?: number
   /**
@@ -217,7 +189,8 @@ export function sessionUpdate(config: SessionConfig) {
         },
         output: { format, ...(config.speed === undefined ? {} : { speed: config.speed }) },
       },
-      tools: config.tools,
+      // Grok only listens and reads aloud: it is given nothing it could act with.
+      tools: [],
     },
   }
 }
@@ -235,6 +208,8 @@ export interface Upstream {
   busy?(): boolean
   /** The microphone has closed: ends the stretch that is open. */
   cut?(): void
+  /** Another microphone from here on: what is open ends, and nothing of it goes into what follows. */
+  switched?(): void
   close(): void
   /** The entry of the engines it came from. */
   engine?: string
@@ -365,7 +340,7 @@ export function connectGrok(input: {
   trace?: (event: Json) => void
 }): Promise<Upstream> {
   return new Promise((resolve, reject) => {
-    // Bun's WebSocket accepts custom handshake headers.
+    // Headers on a WebSocket are Bun's own addition: the standard type has no place for them.
     const socket = new WebSocket(input.url, {
       headers: { Authorization: `Bearer ${input.key}` },
     } as unknown as string[])

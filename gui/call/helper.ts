@@ -1,9 +1,13 @@
 /**
- * The conversation with a running opencode-sayso-host: newline-delimited JSON, commands one way
- * and events the other. How the process is started and how its output arrives differ between
- * the terminal and the desktop app, so that part is a `HelperTransport`.
+ * The plugin's end of the helper's protocol (`native/src/protocol.rs`): a JSON object to a line,
+ * commands one way and events the other. Each command has an `id`, and its answer or the error
+ * in place of one has the same. How the process is started and how its output arrives differ
+ * between the terminal and the desktop app, so that part is a `HelperTransport`.
  */
 import type { Timers } from "./timers"
+
+/** What this plugin speaks. A helper that says another number is not used. */
+export const PROTOCOL = 3
 
 export type HelperEvent = { type: string } & Record<string, unknown>
 
@@ -13,9 +17,11 @@ export interface HelperTransport {
   kill(): void
 }
 
-export interface HelperCallbacks {
-  onEvent?: (event: HelperEvent) => void
-  onExit?: (code: number | null, stderr: string) => void
+/** Who is told what comes from the helper. */
+export interface HelperListener {
+  event?(event: HelperEvent): void
+  /** The process has ended. `why` is one line that says what is known of it. */
+  ended?(code: number | null, why: string): void
 }
 
 /** Whether the system allows the microphone, and for which app. */
@@ -25,40 +31,63 @@ export interface MicrophoneAccess {
   app?: string
 }
 
-/** A command the helper turned down. `code` names the cases the interface explains itself. */
+/** Something asked of the helper that it cannot do. `code` names what the interface has its own words for. */
 export class HelperError extends Error {
   code?: string
   app?: string
 }
 
-interface Pending {
-  expect: string
-  resolve: (event: HelperEvent) => void
-  reject: (error: Error) => void
+/** How much of what the helper wrote to standard error is kept. */
+const STDERR_KEPT = 4_000
+
+/** How long a helper has to leave after being asked, in milliseconds. */
+const LEAVE_WITHIN = 3000
+
+const NOT_RUNNING = "audio helper is not running"
+
+interface Waiting {
+  resolve(event: HelperEvent): void
+  reject(error: Error): void
+}
+
+function deferred<Value>() {
+  let resolve!: (value: Value) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<Value>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
 }
 
 export class HelperLink {
+  /** Settles with the helper's first word: that it is up, and speaks what this plugin does. */
   readonly ready: Promise<HelperEvent>
+  private readonly greeting: Waiting
   private transport: HelperTransport | undefined
-  private readonly callbacks: HelperCallbacks
+  private readonly listener: HelperListener
   private readonly timers: Timers
-  private readonly pending: Pending[] = []
+  /** Commands that have not been answered, by their ids. */
+  private readonly unanswered = new Map<number, Waiting>()
+  private lastID = 0
   private readonly gone: Promise<void>
-  private finish: () => void = () => {}
-  private buffer = ""
+  private readonly go: () => void
+  private partial = ""
   private stderr = ""
   private exited = false
-  /** It has said it is running: before that nothing can be written to it. */
+  /** It has said it is running, in our protocol: before that nothing but `close` is written to it. */
   private running = false
   private muted = false
 
-  constructor(callbacks: HelperCallbacks, timers: Timers) {
-    this.callbacks = callbacks
+  constructor(listener: HelperListener, timers: Timers) {
+    this.listener = listener
     this.timers = timers
-    this.gone = new Promise((resolve) => {
-      this.finish = resolve
-    })
-    this.ready = this.expect("ready")
+    const leaving = deferred<void>()
+    this.gone = leaving.promise
+    this.go = () => leaving.resolve()
+    const greeting = deferred<HelperEvent>()
+    this.ready = greeting.promise
+    this.greeting = greeting
     // Nobody may be waiting for it when the helper fails to start.
     this.ready.catch(() => undefined)
   }
@@ -70,94 +99,99 @@ export class HelperLink {
 
   /** Standard output, in whatever pieces it arrives. */
   output(text: string) {
-    this.buffer += text
-    let newline: number
-    while ((newline = this.buffer.indexOf("\n")) >= 0) {
-      const line = this.buffer.slice(0, newline).trim()
-      this.buffer = this.buffer.slice(newline + 1)
-      if (!line) continue
-      let event: HelperEvent
+    const lines = (this.partial + text).split("\n")
+    this.partial = lines.pop() ?? ""
+    for (const line of lines) {
+      let event: HelperEvent | null
       try {
-        event = JSON.parse(line)
+        event = JSON.parse(line) as HelperEvent | null
       } catch {
         continue
       }
-      if (event && typeof event.type === "string") this.dispatch(event)
+      if (typeof event?.type === "string") this.receive(event)
     }
   }
 
   /** Standard error: kept to explain an unexpected exit. */
   errors(text: string) {
-    this.stderr = (this.stderr + text).slice(-4000)
+    this.stderr = (this.stderr + text).slice(-STDERR_KEPT)
   }
 
   exit(code: number | null, reason?: string) {
     if (this.exited) return
     this.exited = true
-    const last = this.stderr.trim().split("\n").pop()
-    const error = new Error(reason || last || `audio helper exited (${code})`)
-    for (const pending of this.pending.splice(0)) pending.reject(error)
-    this.finish()
-    this.callbacks.onExit?.(code, reason ? `${this.stderr}\n${reason}` : this.stderr)
+    const last = (reason || this.stderr).trim().split("\n").pop()
+    this.failAll(new Error(last || `audio helper exited (${code})`))
+    this.go()
+    this.listener.ended?.(code, last || (code === null ? "it was ended" : `exit code ${code}`))
   }
 
-  private expect(type: string) {
-    return new Promise<HelperEvent>((resolve, reject) => {
-      if (this.exited) reject(new Error("audio helper is not running"))
-      else this.pending.push({ expect: type, resolve, reject })
-    })
+  private failAll(error: Error) {
+    this.greeting.reject(error)
+    for (const waiting of this.unanswered.values()) waiting.reject(error)
+    this.unanswered.clear()
   }
 
-  private dispatch(event: HelperEvent) {
-    if (event.type === "ready") this.running = true
-    if (event.type === "error" && this.pending.length > 0 && event.fatal !== true) {
-      // Command failures reply with an error instead of the expected response.
-      const index = this.pending.findIndex((pending) => pending.expect !== "ready")
-      if (index >= 0) {
-        const [pending] = this.pending.splice(index, 1)
-        const error = new HelperError(String(event.message))
-        if (typeof event.code === "string") error.code = event.code
-        if (typeof event.app === "string") error.app = event.app
-        pending.reject(error)
-        this.callbacks.onEvent?.(event)
-        return
-      }
+  private receive(event: HelperEvent) {
+    if (event.type === "ready") this.greet(event)
+    const waiting = typeof event.id === "number" ? this.unanswered.get(event.id) : undefined
+    if (waiting) {
+      this.unanswered.delete(event.id as number)
+      if (event.type === "error") waiting.reject(refusal(event))
+      else waiting.resolve(event)
     }
-    // `access` is both the answer to a question and, with "asking", news during `start`.
-    const answers = event.type !== "access" || event.microphone !== "asking"
-    const index = answers ? this.pending.findIndex((pending) => pending.expect === event.type) : -1
-    if (index >= 0) {
-      const [pending] = this.pending.splice(index, 1)
-      pending.resolve(event)
-    }
-    this.callbacks.onEvent?.(event)
+    this.listener.event?.(event)
   }
 
+  private greet(event: HelperEvent) {
+    if (event.protocol === PROTOCOL) {
+      this.running = true
+      return this.greeting.resolve(event)
+    }
+    const error = new HelperError(
+      `The audio helper speaks protocol ${String(event.protocol)}, and this plugin ${PROTOCOL}.`,
+    )
+    error.code = "helper-mismatch"
+    this.greeting.reject(error)
+  }
+
+  /** Writes a command and returns the id it went under. */
   private send(command: Record<string, unknown>) {
-    if (this.exited || !this.transport) throw new Error("audio helper is not running")
-    this.transport.write(`${JSON.stringify(command)}\n`)
+    if (this.exited || !this.transport) throw new Error(NOT_RUNNING)
+    const id = ++this.lastID
+    this.transport.write(`${JSON.stringify({ ...command, id })}\n`)
+    return id
   }
 
-  /** Sends a command and waits for the event that answers it. */
-  private ask(answer: string, command: Record<string, unknown>) {
-    if (this.exited || !this.transport) return Promise.reject(new Error("audio helper is not running"))
-    const answered = this.expect(answer)
+  /** A command nobody waits on. A pipe that is gone is reported by the helper's exit. */
+  private tell(command: Record<string, unknown>) {
     try {
       this.send(command)
-    } catch (error) {
-      this.pending.pop()
-      return Promise.reject(error)
-    }
-    return answered
+    } catch {}
+  }
+
+  /** Sends a command and waits for its answer. */
+  private ask(command: Record<string, unknown>) {
+    return new Promise<HelperEvent>((resolve, reject) => {
+      // A helper that answers at once must find the command waiting.
+      const id = this.lastID + 1
+      this.unanswered.set(id, { resolve, reject })
+      try {
+        this.send(command)
+      } catch (error) {
+        this.unanswered.delete(id)
+        reject(error)
+      }
+    })
   }
 
   /** Asks the system, without opening the microphone and without a prompt. */
   async access(): Promise<MicrophoneAccess> {
     await this.ready
-    const event = await this.ask("access", { type: "access" })
+    const { microphone, app } = await this.ask({ type: "access" })
     return {
-      microphone: String(event.microphone) as MicrophoneAccess["microphone"],
-      app: typeof event.app === "string" ? event.app : undefined,
+      microphone: String(microphone) as MicrophoneAccess["microphone"],
+      app: typeof app === "string" ? app : undefined,
     }
   }
 
@@ -165,27 +199,26 @@ export class HelperLink {
    * Opens the audio devices, so a missing microphone fails before a call is paid for. Where
    * the system has yet to ask the user for the microphone, this waits for their answer.
    */
-  async start(options: { input?: unknown; output?: unknown; duck?: boolean; autoGain?: boolean } = {}): Promise<void> {
+  async start({ input, output, autoGain }: { input?: unknown; output?: unknown; autoGain?: boolean } = {}) {
     await this.ready
     // Ahead of the devices, so that a call that starts muted hears nothing first.
     if (this.muted) this.send({ type: "mute", muted: true })
-    await this.ask("audio", {
+    await this.ask({
       type: "start",
-      ...(options.input ? { input: options.input } : {}),
-      ...(options.output ? { output: options.output } : {}),
-      ...(options.duck ? { duckOthers: true } : {}),
-      ...(options.autoGain ? { autoGain: true } : {}),
+      ...(input ? { input } : {}),
+      ...(output ? { output } : {}),
+      ...(autoGain ? { autoGain } : {}),
     })
   }
 
   /** The token travels over stdin so it never appears in the process list. */
   async connect(url: string, token: string): Promise<void> {
-    await this.ask("connected", { type: "connect", url, token })
+    await this.ask({ type: "connect", url, token })
   }
 
   mute(muted: boolean) {
     this.muted = muted
-    if (this.running && !this.exited) this.send({ type: "mute", muted })
+    if (this.watching) this.tell({ type: "mute", muted })
   }
 
   /** It can be asked to watch a key's release. */
@@ -195,22 +228,19 @@ export class HelperLink {
 
   /** Closes the microphone for good and goes on playing. */
   deafen() {
-    if (!this.exited) this.send({ type: "deafen" })
+    if (this.watching) this.tell({ type: "deafen" })
   }
 
   /** Watches the keys that are down now; `released` comes once they are let go. */
   hold() {
-    if (!this.exited) this.send({ type: "hold" })
+    if (this.watching) this.send({ type: "hold" })
   }
 
-  async close(timeoutMs = 3000): Promise<void> {
+  /** Asks it to go, which a helper of any protocol understands, and ends one that does not. */
+  async close(): Promise<void> {
     if (this.exited) return
-    try {
-      this.send({ type: "close" })
-    } catch {
-      // Already gone.
-    }
-    const cancel = this.timers.after(timeoutMs, () => this.kill())
+    this.tell({ type: "close" })
+    const cancel = this.timers.after(LEAVE_WITHIN, () => this.kill())
     await this.gone
     cancel()
   }
@@ -218,4 +248,11 @@ export class HelperLink {
   kill() {
     if (!this.exited) this.transport?.kill()
   }
+}
+
+function refusal(event: HelperEvent) {
+  const error = new HelperError(String(event.message))
+  if (typeof event.code === "string") error.code = event.code
+  if (typeof event.app === "string") error.app = event.app
+  return error
 }

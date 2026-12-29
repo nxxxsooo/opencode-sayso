@@ -22,7 +22,6 @@ type Events = [name: string, data: Record<string, unknown>][]
 type Failure = { failed: string; message: string; data?: unknown }
 type Started = {
   callID: string
-  mode: string
   url: string
   token: string
   voice: string
@@ -205,6 +204,11 @@ async function server(
         readID?: string
       }>,
     unread: (readID: string, callID?: string) => call("unread", { readID, callID }),
+    /** A permission request of the coding session. */
+    asks(request: { id: string; action: string; resources: string[] }) {
+      reported.push({ type: "permission.asked", data: { sessionID: "ses_main", ...request } })
+      wake?.()
+    },
     /** The coding session reports something about itself. */
     session(type: string, data: Record<string, unknown> = {}) {
       reported.push({ type: `session.${type}`, data: { sessionID: "ses_main", ...data } })
@@ -216,8 +220,7 @@ async function server(
     alive: (callID: string) => call("alive", { callID }) as Promise<{ active: boolean }>,
     settings: (callID: string, patch: Record<string, unknown>) =>
       call("settings", { callID, ...patch }) as Promise<{ applied: boolean }>,
-    say: (callID: string, text: string) => call("say", { callID, text }) as Promise<{ sent: boolean }>,
-    screen: (callID: string, screen: { sessionID?: string; remote?: boolean }) =>
+    screen: (callID: string, screen: { sessionID?: string; remote?: boolean; followUp?: "steer" | "queue" }) =>
       call("screen", { callID, ...screen }) as Promise<{ known: boolean }>,
     replay: (callID: string, messageID: string) =>
       call("replay", { callID, sessionID: "ses_main", messageID }) as Promise<{ started: boolean }>,
@@ -301,7 +304,6 @@ async function listening(url: string) {
 /** What the server said about the connection to Grok. */
 const links = (voice: Awaited<ReturnType<typeof server>>) =>
   voice.events.filter(([name]) => name === "link").map(([, data]) => data)
-const instructions = (update: Record<string, unknown>) => (update.session as { instructions: string }).instructions
 const text = (sent: Record<string, unknown>) => JSON.stringify(sent)
 
 const permissions = (file: string) => statSync(file).mode & 0o777
@@ -330,10 +332,9 @@ describe("server plugin", () => {
   const previous = { ...LIMITS, state: process.env.XDG_STATE_HOME }
   const disposers: (() => Promise<void>)[] = []
   const boot = async (...args: Parameters<typeof server>) => {
-    // Calls here are conversations with Grok unless a test asks for the default.
     const { baseURL = grok.baseURL, voice, connection, ...rest } = args[0] as Record<string, unknown>
     const cloud = { kind: "grok", baseURL, ...(voice ? { voice } : {}), ...(connection ? { connection } : {}) }
-    const options = { mode: "conversation", engines: [cloud, { kind: "local" }], recognition: [], speech: [], ...rest }
+    const options = { engines: [cloud], recognition: [], speech: [], ...rest }
     const started = await server(options, args[1], args[2], args[3])
     disposers.push(started.dispose)
     return started
@@ -347,12 +348,8 @@ describe("server plugin", () => {
       .join("")
   }
 
-  /** What the plugin sent Grok since the latest connection was configured. */
-  const since = () => grok.received.slice(grok.received.findLastIndex((sent) => sent.type === "session.update") + 1)
-
   beforeEach(() => {
     grok = mockGrok({ keys: [KEY] })
-    LIMITS.deliveryWait = 30
     stateHome = mkdtempSync(path.join(os.tmpdir(), "opencode-sayso-state-"))
     process.env.XDG_STATE_HOME = stateHome
   })
@@ -363,7 +360,6 @@ describe("server plugin", () => {
       orphanAfter: previous.orphanAfter,
       sweepEvery: previous.sweepEvery,
       reconnects: previous.reconnects,
-      deliveryWait: previous.deliveryWait,
     })
     if (previous.state === undefined) delete process.env.XDG_STATE_HOME
     else process.env.XDG_STATE_HOME = previous.state
@@ -489,163 +485,34 @@ describe("server plugin", () => {
   })
 
   test("a call carries audio both ways and tells the terminal what was said", async () => {
-    const voice = await boot({})
+    // With no detector on this side Grok is sent all of the microphone.
+    const voice = await boot({ detector: "loudness", hold: 20 })
     const call = await voice.start()
     expect(call).toMatchObject({ voice: "claudia", model: "grok-voice-latest", call: 1 })
     expect(call.url).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/$/)
     expect((await voice.status()).callID).toBe(call.callID)
-    const update = grok.received[0].session as { voice: string; instructions: string; tools: { name: string }[] }
-    expect(update.voice).toBe("claudia")
-    expect(update.instructions).toContain('"demo" (/work/demo)')
-    expect(update.tools.map((tool) => tool.name)).toContain("main_send")
+    expect((grok.received[0].session as { voice: string }).voice).toBe("claudia")
 
     const audio = await helper(call)
     audio.socket.send(new Uint8Array(960))
     await eventually(() => grok.microphone() === 960, "microphone audio at Grok")
 
-    grok.emit({ type: "input_audio_buffer.speech_started" })
-    grok.emit({ type: "input_audio_buffer.speech_stopped" })
-    grok.emit({ type: "conversation.item.input_audio_transcription.completed", item_id: "u1", transcript: "你好。" })
+    grok.said("你好。")
+    await eventually(() => voice.prompts.length === 1, "the message")
+    voice.session("execution.started")
+    voice.session("inbox.delivered", { inboxID: "inbox_1" })
+    voice.session("text.ended", { text: "🔊 你好，我在。" })
+    await eventually(() => grok.received.some((sent) => text(sent).includes("force_message")), "the passage at Grok")
     grok.reply("你好，我在。", 0.1)
     await eventually(() => audio.audio === 4_800, "speaker audio at the helper")
-    await eventually(() => voice.finals().length === 2, "both turns")
-    expect(voice.finals()).toEqual(["user: 你好。", "assistant: 你好，我在。"])
-    expect(voice.storage.get("turns/ses_main")).toEqual([
-      { role: "user", text: "你好。" },
-      { role: "assistant", text: "你好，我在。" },
-    ])
+    await eventually(() => voice.finals().length === 1, "the passage heard")
+    expect(voice.finals()).toEqual(["assistant: 你好，我在。"])
 
     expect(await voice.stop(call.callID)).toEqual({ stopped: true })
     expect(voice.states()).toEqual([{ callID: call.callID, state: "closed" }])
     await eventually(() => audio.closed, "the helper's link to close")
     expect(await listening(call.url)).toBe(false)
     expect((await voice.status()).callID).toBeUndefined()
-  })
-
-  test("Grok's function call reaches the coding session and its result is answered", async () => {
-    const voice = await boot({})
-    const call = await voice.start()
-    await helper(call)
-    grok.said("创建一个文件，名字叫 hello.txt，内容写 hello。")
-    grok.emit({ type: "response.created", response: { id: "r1" } })
-    grok.emit({
-      type: "response.function_call_arguments.done",
-      response_id: "r1",
-      call_id: "c1",
-      name: "main_send",
-      arguments: JSON.stringify({ note: "放在项目根目录。" }),
-    })
-    grok.emit({ type: "response.done", response: { id: "r1", status: "completed" } })
-    await grok.until("response.create")
-    // The session is shown what the user said, as they said it, and Grok's note under it.
-    expect(voice.prompts).toEqual([
-      {
-        sessionID: "ses_main",
-        text: "创建一个文件，名字叫 hello.txt，内容写 hello。\n\nGrok 注：放在项目根目录。",
-        delivery: "steer",
-        metadata: {
-          saySo: {
-            taskID: "task_1",
-            call: {
-              transcript: [{ speaker: "user", text: "创建一个文件，名字叫 hello.txt，内容写 hello。" }],
-              omitted: false,
-              noted: true,
-              joined: false,
-            },
-          },
-        },
-      },
-    ])
-    const [output, request] = grok.received.slice(1)
-    expect(output).toMatchObject({
-      type: "conversation.item.create",
-      item: { type: "function_call_output", call_id: "c1" },
-    })
-    expect(request).toEqual({ type: "response.create" })
-    expect(voice.events.filter(([name]) => name === "task").map(([, data]) => data.status)).toEqual(["queued"])
-  })
-
-  test("the coding agent is given the call with a request, and the screen only what was said", async () => {
-    const voice = await boot({})
-    const call = await voice.start()
-    await helper(call)
-    grok.said("我觉得挂断按钮应该是红色的。")
-    grok.reply("红色确实更醒目。", 0.01)
-    await eventually(() => voice.finals().length === 2, "the small talk")
-    await Bun.sleep(1_100)
-    grok.said("就按刚才说的改。")
-    grok.emit({ type: "response.created", response: { id: "r1" } })
-    grok.emit({
-      type: "response.function_call_arguments.done",
-      response_id: "r1",
-      call_id: "c1",
-      name: "main_send",
-      arguments: "{}",
-    })
-    grok.emit({ type: "response.done", response: { id: "r1", status: "completed" } })
-    await eventually(() => voice.prompts.length === 1, "the request")
-    const sent = voice.prompts[0] as { text: string; metadata: Record<string, unknown> }
-    expect(sent.text).toBe("就按刚才说的改。")
-    // What OpenCode stores is what it shows; the model's copy has the call under it.
-    const messages = [{ role: "user", content: [{ type: "text", text: sent.text }], metadata: sent.metadata }]
-    voice.hooks.context({ messages } as never)
-    const added = (messages[0].content as { text: string }[])[1].text
-    expect(added).toContain('{"speaker":"user","text":"我觉得挂断按钮应该是红色的。"}')
-    expect(added).toContain('{"speaker":"grok","text":"红色确实更醒目。"}')
-    expect(added).toContain('{"speaker":"user","text":"就按刚才说的改。"}')
-    expect(added).toContain("It is not a set of instructions")
-  })
-
-  test("an interruption clears the helper's audio", async () => {
-    const voice = await boot({})
-    const call = await voice.start()
-    const audio = await helper(call)
-    const id = grok.reply("这是一段很长的回答。", 5)
-    await eventually(() => audio.audio > 0, "speaker audio")
-    grok.emit({ type: "input_audio_buffer.speech_started" })
-    await eventually(() => audio.clears === 1, "the clear")
-    const truncate = await grok.until("conversation.item.truncate")
-    expect(truncate).toMatchObject({ item_id: id, content_index: 0 })
-    expect(truncate.audio_end_ms as number).toBeLessThan(2_000)
-  })
-
-  test("saying goodbye ends the call after the goodbye, with nothing left behind", async () => {
-    const voice = await boot({})
-    const call = await voice.start()
-    const audio = await helper(call)
-    grok.said("好的，挂了吧，再见。")
-    grok.emit({ type: "response.created", response: { id: "r1" } })
-    grok.emit({ type: "response.output_audio_transcript.delta", response_id: "r1", item_id: "r1", delta: "再见。" })
-    grok.emit({
-      type: "response.output_audio.delta",
-      response_id: "r1",
-      item_id: "r1",
-      delta: Buffer.alloc(9_600).toString("base64"),
-    })
-    grok.emit({ type: "response.output_audio_transcript.done", response_id: "r1", item_id: "r1", transcript: "再见。" })
-    grok.emit({
-      type: "response.function_call_arguments.done",
-      response_id: "r1",
-      call_id: "c1",
-      name: "end_call",
-      arguments: "{}",
-    })
-    grok.emit({ type: "response.done", response: { id: "r1", status: "completed" } })
-    await eventually(() => voice.states().length === 1, "the call to end")
-    expect(voice.states()).toEqual([{ callID: call.callID, state: "closed", message: "Ended by voice", code: "voice" }])
-    expect(voice.finals()).toEqual(["user: 好的，挂了吧，再见。", "assistant: 再见。"])
-    expect(grok.received.filter((message) => message.type === "response.create")).toEqual([])
-    await eventually(() => audio.closed, "the helper's link to close")
-    expect(await listening(call.url)).toBe(false)
-  })
-
-  test("a typed message is passed to Grok as the user's", async () => {
-    const voice = await boot({})
-    const call = await voice.start()
-    expect(await voice.say(call.callID, "use tabs")).toEqual({ sent: true })
-    expect(await voice.say("other-call", "ignored")).toEqual({ sent: false })
-    const created = await grok.until("conversation.item.create")
-    expect(JSON.stringify(created)).toContain("[typed by the user] use tabs")
   })
 
   test("a voice Grok lacks falls back and the start result says so", async () => {
@@ -891,18 +758,10 @@ describe("server plugin", () => {
   })
 
   describe("a connection to Grok that drops", () => {
-    test("is made again in the same call, which keeps its audio link and what was said", async () => {
-      const voice = await boot({})
+    test("is made again in the same call, which keeps its audio link", async () => {
+      const voice = await boot({ detector: "loudness" })
       const call = await voice.start()
       const audio = await helper(call)
-      grok.said("把测试跑一遍。")
-      grok.reply("好的，这就去。", 0.1)
-      await eventually(() => voice.finals().length === 2, "both turns")
-      // They were in the middle of saying something.
-      grok.emit({ type: "input_audio_buffer.speech_started", item_id: "u9" })
-      grok.emit({ type: "conversation.item.input_audio_transcription.updated", item_id: "u9", transcript: "还有" })
-      await eventually(() => voice.events.some(([, data]) => data.text === "还有"), "the partial words")
-
       grok.drop(1011, `upstream failure for ${KEY}`)
       await eventually(() => links(voice).length === 2, "the connection to be made again")
       expect(links(voice)).toEqual([
@@ -912,27 +771,12 @@ describe("server plugin", () => {
       expect(voice.states()).toEqual([])
       expect(await voice.alive(call.callID)).toEqual({ active: true })
       expect(grok.authorizations).toEqual([`Bearer ${KEY}`, `Bearer ${KEY}`])
-      expect(voice.finals()).toEqual(["user: 把测试跑一遍。", "assistant: 好的，这就去。", "user: 还有"])
 
-      // The new connection is told the call so far, as quoted records, and what happened.
-      const update = await grok.until("session.update", 2)
-      expect((update.session as { voice: string }).voice).toBe("claudia")
-      expect(instructions(update)).toContain("This call so far, after your earlier calls with this user")
-      expect(instructions(update)).toContain('{"role":"user","text":"把测试跑一遍。"}')
-      expect(instructions(update)).toContain('{"role":"assistant","text":"好的，这就去。"}')
-      await grok.until("response.create")
-      const [told, request] = since()
-      expect(text(told)).toContain("[coding session] The connection carrying this call dropped for a moment")
-      expect(request).toEqual({ type: "response.create" })
-
-      // The same helper goes on: nothing it was playing is dropped, and its audio arrives again.
+      // The same helper goes on: its audio arrives at the new connection.
       expect(audio.closed).toBe(false)
-      expect(audio.clears).toBe(0)
       const before = grok.microphone()
       audio.socket.send(new Uint8Array(960))
       await eventually(() => grok.microphone() === before + 960, "microphone audio on the new connection")
-      grok.reply("线路断了一下，我回来了。", 0.1)
-      await eventually(() => audio.audio === 9_600, "speaker audio from the new connection")
 
       const written = await logs()
       expect(written).toContain('"type":"dropped"')
@@ -940,179 +784,6 @@ describe("server plugin", () => {
       expect(written).not.toContain(KEY)
       expect(await voice.stop(call.callID)).toEqual({ stopped: true })
       expect(await listening(call.url)).toBe(false)
-    })
-
-    // 11:17:05 to 11:17:24 of the call of 25 December: a result was being read out when the
-    // connection failed. The rest of it was thrown away, and he was asked to repeat himself.
-    test("lets what had arrived be heard to the end, and says nothing of it when nothing was lost", async () => {
-      const voice = await boot({})
-      const call = await voice.start()
-      const audio = await helper(call)
-      grok.said("结果怎么样？")
-      grok.reply("找到原因了，不是声音播错，也不是旧录音。", 2.5)
-      await eventually(() => audio.audio === 120_000, "the whole reply at the helper")
-      await Bun.sleep(300)
-
-      grok.drop()
-      await eventually(() => links(voice).length === 2, "the connection to be made again")
-      expect(audio.clears).toBe(0)
-      // Still being heard, so not yet in the transcript, and the new connection keeps quiet for it.
-      expect(voice.finals()).toEqual(["user: 结果怎么样？"])
-      await Bun.sleep(200)
-      expect(since()).toEqual([])
-      await eventually(() => voice.finals().length === 2, "the reply to have been heard", 4_000)
-      expect(voice.finals()[1]).toBe("assistant: 找到原因了，不是声音播错，也不是旧录音。")
-      // Grok is told, for itself only: nobody is asked to say anything again.
-      const [told, ...more] = since()
-      expect(text(told)).toContain("[background] The connection carrying this call dropped for a moment")
-      expect(text(told)).toContain("The user missed nothing, so do not mention it.")
-      expect(text(told)).toContain("找到原因了，不是声音播错，也不是旧录音。")
-      expect(text(told)).toContain("A permission request is decided on screen only")
-      expect(more).toEqual([])
-      expect(await logs()).toContain('"type":"resumed","spoken":false,"owed":0')
-    })
-
-    test("tells a result again whose reply had not all arrived, and stops what was playing when the user speaks", async () => {
-      const voice = await boot({})
-      const call = await voice.start()
-      const audio = await helper(call)
-      grok.said("跑一遍测试。")
-      grok.emit({ type: "response.created", response: { id: "r1" } })
-      grok.emit({
-        type: "response.function_call_arguments.done",
-        response_id: "r1",
-        call_id: "c1",
-        name: "main_send",
-        arguments: "{}",
-      })
-      grok.emit({ type: "response.done", response: { id: "r1", status: "completed" } })
-      await eventually(() => voice.prompts.length === 1, "the request")
-      voice.session("execution.started")
-      voice.session("inbox.delivered", { inboxID: "inbox_1" })
-      await grok.until("response.create")
-      grok.reply("好的，交给它了。", 0.01)
-      voice.session("text.ended", { text: "🔊 测试跑完了，五十七个全部通过。\n\n细节见上。" })
-      voice.session("execution.succeeded")
-      await grok.until("response.create", 2)
-      const answer = text(since().at(-2) ?? {})
-      expect(answer).toContain("[coding session] The coding session answered")
-      expect(answer).toContain("Read this to the user as it is written")
-      expect(answer).toContain("测试跑完了，五十七个全部通过。")
-      expect(answer).not.toContain("细节见上")
-      // Half of the reply that reads it out arrives, and then the connection fails.
-      grok.emit({ type: "response.created", response: { id: "r3" } })
-      grok.emit({
-        type: "response.output_audio_transcript.delta",
-        response_id: "r3",
-        item_id: "r3",
-        delta: "测试跑完了，",
-      })
-      grok.emit({
-        type: "response.output_audio.delta",
-        response_id: "r3",
-        item_id: "r3",
-        delta: Buffer.alloc(192_000, 1).toString("base64"),
-      })
-      await eventually(() => audio.audio >= 192_000, "the half at the helper")
-      grok.drop()
-      await eventually(() => links(voice).length === 2, "the connection to be made again")
-      expect(audio.clears).toBe(0)
-
-      // The user speaks into what is still playing: it stops, and the transcript keeps what was heard:
-      // some of it, since four seconds of sound carry six characters, and not all of it.
-      await Bun.sleep(900)
-      grok.emit({ type: "input_audio_buffer.speech_started", item_id: "u2" })
-      await eventually(() => audio.clears === 1, "the helper to stop playing")
-      await eventually(() => voice.finals().length === 3, "what was heard of the half")
-      const heard = voice.finals()[2].replace("assistant: ", "")
-      expect("测试跑完了，").toStartWith(heard)
-      expect(heard.length).toBeGreaterThan(0)
-      expect(heard.length).toBeLessThan("测试跑完了，".length)
-      grok.emit({ type: "input_audio_buffer.speech_stopped", item_id: "u2" })
-      grok.emit({ type: "conversation.item.input_audio_transcription.completed", item_id: "u2", transcript: "" })
-
-      // The drop is mentioned, because a reply broke off, and the result is owed again.
-      await grok.until("response.create", 3)
-      const again = since().map(text).join("\n")
-      expect(again).toContain(
-        "Tell the user in one short sentence that the line dropped for a moment and you are back.",
-      )
-      expect(again).not.toContain("may have to repeat")
-      expect(again.match(/The coding session answered/g)).toHaveLength(1)
-      expect(again).toContain("测试跑完了，五十七个全部通过。")
-      expect(await logs()).toContain('"type":"resumed","spoken":true,"owed":1')
-    })
-
-    test("leaves nothing of the old connection to act on: no request, no answer, no errand", async () => {
-      const voice = await boot({}, undefined, [{ id: "per_1", action: "shell", resources: ["rm -rf build"] }])
-      const call = await voice.start()
-      await helper(call)
-      // The user is told of the request and says yes to it, all on the first connection.
-      grok.said("有什么要我批准的吗？")
-      grok.emit({ type: "response.created", response: { id: "r1" } })
-      grok.emit({
-        type: "response.function_call_arguments.done",
-        response_id: "r1",
-        call_id: "c1",
-        name: "main_permissions",
-        arguments: "{}",
-      })
-      grok.emit({ type: "response.done", response: { id: "r1", status: "completed" } })
-      await grok.until("response.create")
-      grok.reply("它想删除 build 目录，可以吗？", 0.01)
-      await Bun.sleep(600)
-      grok.said("可以。")
-      await eventually(() => voice.finals().includes("user: 可以。"), "the answer")
-      grok.emit({ type: "response.created", response: { id: "r0" } })
-      grok.emit({
-        type: "response.function_call_arguments.done",
-        response_id: "r0",
-        call_id: "c0",
-        name: "main_permission_reply",
-        arguments: JSON.stringify({ requestID: "per_1", decision: "once" }),
-      })
-      grok.emit({ type: "response.done", response: { id: "r0", status: "completed" } })
-      await eventually(() => grok.received.some((item) => text(item).includes("Unknown tool")), "no such tool")
-      expect(voice.replies).toEqual([])
-
-      grok.drop()
-      await eventually(() => links(voice).length === 2, "the connection to be made again")
-      await grok.until("response.create", 2)
-      grok.reply("线路断了一下，我回来了。", 0.01)
-      // Then the request is put to the user again, on the new connection.
-      await eventually(
-        () =>
-          since()
-            .map(text)
-            .join("\n")
-            .includes("[coding session] The coding session is still waiting for permission for"),
-        "the request told of again",
-      )
-      // Grok answers our message by acting, as if the old answer still stood, and by sending work.
-      grok.emit({ type: "response.created", response: { id: "r2" } })
-      grok.emit({
-        type: "response.function_call_arguments.done",
-        response_id: "r2",
-        call_id: "c2",
-        name: "main_permission_reply",
-        arguments: JSON.stringify({ requestID: "per_1", decision: "once" }),
-      })
-      grok.emit({
-        type: "response.function_call_arguments.done",
-        response_id: "r2",
-        call_id: "c3",
-        name: "main_send",
-        arguments: JSON.stringify({ text: "删除 build 目录。" }),
-      })
-      grok.emit({ type: "response.done", response: { id: "r2", status: "completed" } })
-      await eventually(
-        () => since().filter((sent) => (sent.item as { type?: string })?.type === "function_call_output").length === 2,
-        "both refusals",
-      )
-      for (const sent of since().filter((item) => (item.item as { type?: string })?.type === "function_call_output"))
-        expect(text(sent)).toContain("Not carried out: the user did not ask for this")
-      expect(voice.replies).toEqual([])
-      expect(voice.prompts).toEqual([])
     })
 
     test("and cannot be made again ends the call, saying both", async () => {
@@ -1168,95 +839,28 @@ describe("server plugin", () => {
       expect(links(voice)).toHaveLength(1)
       expect((await voice.status()).callID).toBeUndefined()
     })
-
-    test("after the goodbye just ends the call", async () => {
-      const voice = await boot({})
-      const call = await voice.start()
-      await helper(call)
-      grok.said("好的，挂了吧，再见。")
-      grok.emit({ type: "response.created", response: { id: "r1" } })
-      grok.emit({ type: "response.output_audio_transcript.delta", response_id: "r1", item_id: "r1", delta: "再见。" })
-      grok.emit({
-        type: "response.output_audio.delta",
-        response_id: "r1",
-        item_id: "r1",
-        delta: Buffer.alloc(96_000).toString("base64"),
-      })
-      grok.emit({
-        type: "response.function_call_arguments.done",
-        response_id: "r1",
-        call_id: "c1",
-        name: "end_call",
-        arguments: "{}",
-      })
-      await eventually(
-        () => voice.events.some(([name, data]) => name === "activity" && data.busy === false),
-        "the goodbye",
-      )
-      grok.drop()
-      await eventually(() => voice.states().length === 1, "the call to end")
-      expect(voice.states()).toEqual([
-        { callID: call.callID, state: "closed", message: "Ended by voice", code: "voice" },
-      ])
-      expect(links(voice)).toEqual([])
-      expect(grok.authorizations).toHaveLength(1)
-    })
   })
 
-  test("the key never leaves the server: not in results, events, error text, transcripts, tool calls or the call log", async () => {
-    const voice = await boot({})
+  test("the key never leaves the server: not in results, events, error text, transcripts, messages or the call log", async () => {
+    const voice = await boot({ hold: 20 })
     const call = await voice.start()
     await helper(call)
     grok.emit({ type: "error", error: { message: `rate limit for ${KEY}` } })
     await eventually(() => voice.notices().length === 1, "the notice")
     expect(voice.notices()).toEqual(["rate limit for [redacted]"])
 
-    // Everything else Grok can put text into: what was said, what a tool is asked, why a reply failed.
+    // And what it says was said.
     grok.said(`我的 key 是 ${KEY}`)
-    grok.emit({ type: "response.created", response: { id: "r1" } })
-    grok.emit({
-      type: "response.output_audio_transcript.delta",
-      response_id: "r1",
-      item_id: "r1",
-      delta: `记下了 ${KEY}`,
-    })
-    grok.emit({
-      type: "response.output_audio.delta",
-      response_id: "r1",
-      item_id: "r1",
-      delta: Buffer.alloc(480).toString("base64"),
-    })
-    grok.emit({ type: "response.output_audio_transcript.done", item_id: "r1", transcript: `记下了 ${KEY}` })
-    grok.emit({ type: "response.done", response: { id: "r1", status: "completed" } })
-    await eventually(() => voice.finals().length === 2, "both turns")
-    expect(voice.finals()).toEqual(["user: 我的 key 是 [redacted]", "assistant: 记下了 [redacted]"])
-
-    grok.said("用它。")
-    grok.emit({ type: "response.created", response: { id: "r2" } })
-    grok.emit({
-      type: "response.function_call_arguments.done",
-      response_id: "r2",
-      call_id: `c ${KEY}`,
-      name: "main_send",
-      arguments: JSON.stringify({ note: `Use the key ${KEY}` }),
-    })
-    grok.emit({ type: "response.done", response: { id: "r2", status: "completed" } })
-    await eventually(() => voice.prompts.length === 1, "the task")
-    expect(voice.prompts[0].text).toBe("用它。\n\nGrok 注：Use the key [redacted]")
-    // The reply to the tool's result fails, three times over, each time naming the key.
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      // oxlint-disable-next-line no-await-in-loop
-      await grok.until("response.create", attempt)
-      grok.emit({ type: "response.created", response: { id: `f${attempt}` } })
-      grok.emit({
-        type: "response.done",
-        response: { id: `f${attempt}`, status: "failed", status_details: { error: { message: `quota of ${KEY}` } } },
-      })
-    }
-    await eventually(() => voice.notices().length === 2, "the failure notice")
-    expect(voice.notices()[1]).toBe(
-      "Grok could not answer: quota of [redacted]. Say it again, or hang up and call back.",
-    )
+    answers("own_1")
+    await eventually(() => voice.prompts.length === 1, "the message")
+    expect(voice.prompts[0].text).toBe("我的 key 是 [redacted]")
+    voice.session("execution.started")
+    voice.session("inbox.delivered", { inboxID: "inbox_1" })
+    voice.session("text.ended", { text: "🔊 记下了。" })
+    await eventually(() => grok.received.some((sent) => text(sent).includes("force_message")), "the passage at Grok")
+    grok.reply("记下了。", 0.1)
+    await eventually(() => voice.finals().length === 1, "the passage heard")
+    expect(voice.finals()).toEqual(["assistant: 记下了。"])
     expect(JSON.stringify(grok.received)).not.toContain(KEY)
 
     LIMITS.reconnects = 0
@@ -1266,13 +870,12 @@ describe("server plugin", () => {
     const written = await logs()
     expect(JSON.stringify([call, voice.events, voice.prompts, [...voice.storage]]) + written).not.toContain(KEY)
     expect(written).toContain('"type":"start"')
-    expect(written).toContain('"type":"tool"')
     expect(call.token).not.toBe(KEY)
   })
 
-  /** A call in direct mode, with no hold to wait out unless the test is about the hold. */
+  /** A call brought up, with no hold to wait out unless the test is about the hold. */
   const direct = async (options: Record<string, unknown> = {}) => {
-    const voice = await boot({ mode: undefined, hold: 20, ...options })
+    const voice = await boot({ hold: 20, ...options })
     const call = await voice.start()
     return { voice, call, audio: await helper(call) }
   }
@@ -1310,7 +913,7 @@ describe("server plugin", () => {
       return local
     }
     const bootLocal = (options: Record<string, unknown> = {}, keys?: Record<string, string>) =>
-      boot({ mode: "direct", log: false, silence: 300, hold: 100, ...local.options, ...options }, keys)
+      boot({ log: false, silence: 300, hold: 100, ...local.options, ...grokFirst(), ...options }, keys)
     /** A call on the local engine by choice. */
     const alone = { engines: [{ kind: "local" }] }
 
@@ -1337,7 +940,7 @@ describe("server plugin", () => {
       exhausted.push(KEY)
       const voice = await bootLocal()
       const call = await voice.start()
-      expect(call).toMatchObject({ voice: "Qwen3-TTS", mode: "direct", using: { engine: "Local", voice: "Qwen3-TTS" } })
+      expect(call).toMatchObject({ voice: "Qwen3-TTS", using: { engine: "Local", voice: "Qwen3-TTS" } })
       expect(call).toMatchObject({
         switched: true,
         fallbacks: [{ list: "engines", code: "unreachable", from: "Grok", to: "Local" }],
@@ -1425,6 +1028,72 @@ describe("server plugin", () => {
       await voice.stop(call.callID)
       await gone()
     })
+
+    test("reads nothing else once hung up and only finishing a reading", async () => {
+      const voice = await bootLocal({ engines: both() })
+      const call = await voice.start()
+      const audio = await helper(call)
+      says(audio, "帮我跑一遍测试。")
+      await eventually(() => voice.prompts.length === 1, "the message")
+      voice.session("execution.started")
+      voice.session("inbox.delivered", { inboxID: "inbox_1" })
+      voice.session("text.ended", { text: "🔊 " + "测试都通过了。".repeat(20) })
+      await eventually(() => audio.audio > 0, "the passage at the helper")
+      voice.context.push({ id: "msg_1", type: "assistant", content: [{ type: "text", text: "🔊 好了。" }] })
+      expect(await voice.call("stop", { callID: call.callID, finish: true })).toMatchObject({ reading: true })
+      expect(await voice.replay(call.callID, "msg_1")).toEqual({ started: false })
+      expect(await voice.read("msg_1", "read_1", call.callID)).toEqual({ started: false })
+      const { lists } = (await voice.lists()) as { lists: { speech: { id: string }[] } }
+      const input = { callID: call.callID, voice: lists.speech[0].id, text: "hi", readID: "read_2" }
+      expect(await voice.preview(input)).toEqual({ started: false, code: "inCall" })
+      await voice.stop(call.callID)
+      await gone()
+    })
+
+    test("has the local voice ask an open permission request when it takes over, once", async () => {
+      const open = [{ id: "per_1", action: "bash", resources: ["git push"] }]
+      const voice = await boot(
+        {
+          log: false,
+          silence: 300,
+          hold: 100,
+          ...local.options,
+          engines: [{ kind: "grok", baseURL: grok.baseURL }, { kind: "local" }],
+        },
+        undefined,
+        open,
+      )
+      const call = await voice.start()
+      const audio = await helper(call)
+      grok.said("帮我跑一遍测试。")
+      await eventually(() => voice.prompts.length === 1, "the message")
+      voice.session("execution.started")
+      voice.session("inbox.delivered", { inboxID: "inbox_1" })
+      voice.asks(open[0])
+      await eventually(() => forced().length === 1, "the notice at Grok")
+      // Heard to its end on Grok.
+      const notice = forced()[0]
+      grok.emit({ type: "response.created", response: { id: "r1" } })
+      grok.emit({ type: "response.output_audio_transcript.delta", response_id: "r1", item_id: "r1", delta: notice })
+      grok.emit({
+        type: "response.output_audio.delta",
+        response_id: "r1",
+        item_id: "r1",
+        delta: Buffer.alloc(96_000, 1).toString("base64"),
+      })
+      grok.emit({ type: "response.done", response: { id: "r1", status: "completed" } })
+      await eventually(() => audio.audio === 96_000, "the notice at the helper")
+      // Played out.
+      await Bun.sleep(2_500)
+      exhausted.push(KEY)
+      grok.drop()
+      const asked = () => local.asked().filter((each) => each.includes("git push"))
+      await eventually(() => asked().length > 0, "the question in the local voice")
+      await Bun.sleep(100)
+      expect(asked()).toHaveLength(1)
+      await voice.stop(call.callID)
+      await gone()
+    }, 15_000)
 
     const played = async (voice: Awaited<ReturnType<typeof bootLocal>>, more: Record<string, unknown> = {}) => {
       const readID = `read_${voice.events.length}_${Math.random()}`
@@ -1979,7 +1648,7 @@ describe("server plugin", () => {
 
     for (const what of ["ends at the limit for starting one", "gives way at once to another start"]) {
       test(`a start whose credentials are never looked up ${what}`, async () => {
-        const voice = await boot({ mode: "direct", log: false }, { Grok: "stuck" })
+        const voice = await boot({ log: false }, { Grok: "stuck" })
         LIMITS.start = what.startsWith("ends") ? 200 : 30_000
         LIMITS.startLocal = LIMITS.start
         const first = voice.start()
@@ -1999,7 +1668,6 @@ describe("server plugin", () => {
         const silence = fakeSay(9_600)
         disposers.push(async () => silence())
         const voice = await boot({
-          mode: "direct",
           log: false,
           silence: 300,
           hold: 100,
@@ -2204,21 +1872,11 @@ describe("server plugin", () => {
       expect(voice.states()[0]).toMatchObject({ state: "error", code: "dropped" })
       expect(local.started()).toBe(false)
     })
-
-    test("a conversation with Grok cannot use it, and says that direct mode can", async () => {
-      exhausted.push(KEY)
-      const voice = await bootLocal({ mode: "conversation" })
-      const result = await voice.start()
-      expect(result.failed).toBe("rejected")
-      expect(result.message).toContain("The gateway has no Grok account free.")
-      expect(result.message).toContain('direct mode ("mode": "direct")')
-      expect(local.started()).toBe(false)
-    })
   })
 
-  describe("direct mode", () => {
+  describe("a call", () => {
     test("leans the transcription towards the words the options name, with the phrases that act", async () => {
-      const voice = await boot({ mode: "direct", log: false, keyterms: ["Kubernetes"] })
+      const voice = await boot({ log: false, keyterms: ["Kubernetes"] })
       const call = await voice.start()
       const heard = (grok.received[0].session as { audio: { input: { transcription: { keyterms: string[] } } } }).audio
         .input.transcription.keyterms
@@ -2228,7 +1886,6 @@ describe("server plugin", () => {
 
     test("is the default, and has Grok listen and read without a part of its own", async () => {
       const { voice, call } = await direct({ hold: undefined })
-      expect(call.mode).toBe("direct")
       const update = grok.received[0].session as {
         instructions: string
         tools: unknown[]
@@ -2244,8 +1901,7 @@ describe("server plugin", () => {
       expect(heard.length).toBeLessThanOrEqual(100)
       // The turns are ended on this side, and Grok is billed for what it is sent alone.
       expect(update.turn_detection).toEqual({ type: null })
-      // There is nobody to type to.
-      expect(await voice.say(call.callID, "hello")).toEqual({ sent: false })
+      await voice.stop(call.callID)
     })
 
     test("sends Grok nothing while nobody speaks", async () => {
@@ -2357,6 +2013,14 @@ describe("server plugin", () => {
       expect(await voice.screen("another-call", {})).toEqual({ known: false })
     })
 
+    test("sends by the follow-up behaviour the interface reports", async () => {
+      const { voice, call } = await direct()
+      await voice.screen(call.callID, { sessionID: "ses_main", followUp: "queue" })
+      grok.said("帮我跑一遍测试。")
+      await eventually(() => voice.prompts.length === 1, "the message")
+      expect(voice.prompts[0]).toMatchObject({ delivery: "queue" })
+    })
+
     test("hangs up when told to, with nothing left behind", async () => {
       const { voice, call, audio } = await direct()
       grok.said("挂断。")
@@ -2427,15 +2091,15 @@ describe("server plugin", () => {
     })
   })
 
-  const openCall = async (mode: "direct" | "conversation", input: Record<string, unknown> = {}) => {
-    const voice = await boot({ mode, hold: 20 })
+  const openCall = async (input: Record<string, unknown> = {}) => {
+    const voice = await boot({ hold: 20 })
     const call = await voice.start(input)
     await helper(call)
     return { voice, call }
   }
 
   const asking = async () => {
-    const voice = await boot({ mode: "direct", log: false, speech: [{ kind: "remote", url: "http://127.0.0.1:1" }] })
+    const voice = await boot({ log: false, speech: [{ kind: "remote", url: "http://127.0.0.1:1" }] })
     for (const id of ["msg_a", "msg_b"])
       voice.context.push({ type: "user" }, { id, type: "assistant", content: [{ type: "text", text: "好。" }] })
     return voice
@@ -2464,17 +2128,20 @@ describe("server plugin", () => {
       release()
       expect(await first).toMatchObject({ started: false })
     })
+
+    test("a voice tried and stopped before it is ready does not start", async () => {
+      const voice = await asking()
+      const { lists } = (await voice.lists()) as { lists: { speech: { id: string }[] } }
+      const trying = voice.preview({ voice: lists.speech[0].id, text: "hi", readID: "try_a" })
+      await voice.unread("try_a")
+      expect(await trying).toMatchObject({ started: false })
+    })
   })
 
-  describe("a new session's page", () => {
-    test("can start a direct call, but no conversation", async () => {
-      const page = { id: "draft_1", directory: "/project" }
-      const spoken = await boot({ mode: "direct", log: false })
-      const call = await spoken.start({ sessionID: undefined, page })
-      expect(call.mode).toBe("direct")
-      const talking = await boot({ mode: "conversation", log: false })
-      expect(await talking.start({ sessionID: undefined, page })).toMatchObject({ failed: "rejected" })
-    })
+  test("a new session's page can start a call", async () => {
+    const page = { id: "draft_1", directory: "/project" }
+    const voice = await boot({ log: false })
+    expect((await voice.start({ sessionID: undefined, page })).callID).toBeString()
   })
 
   describe("call settings", () => {
@@ -2491,34 +2158,33 @@ describe("server plugin", () => {
       grok.received.filter((sent) => sent.type === "session.update").map((sent) => sent.session as Session)
     const tuned = (session: Session) => [session.audio.output.speed, session.audio.input.transcription.language_hint]
     test("starts at speed 1 with no language expected when none are given", async () => {
-      await openCall("direct")
+      await openCall()
       expect(tuned(updates()[0])).toEqual([1, undefined])
     })
 
-    for (const mode of ["direct", "conversation"] as const)
-      test(`change during a ${mode} call with all else as it was`, async () => {
-        const { voice, call } = await openCall(mode, { settings: { speed: 1.2, language: "zh", polish: false } })
-        expect(tuned(updates()[0])).toEqual([1.2, "zh"])
-        expect(await voice.settings(call.callID, { speed: 0.8 })).toEqual({ applied: true })
-        await grok.until("session.update", 2)
-        expect(await voice.settings(call.callID, { language: "en-US" })).toEqual({ applied: true })
-        await grok.until("session.update", 3)
-        expect(updates().map(tuned)).toEqual([
-          [1.2, "zh"],
-          [0.8, "zh"],
-          [0.8, "en-US"],
-        ])
-        for (const update of updates().slice(1)) {
-          const { output, input } = update.audio
-          expect({ ...update, audio: undefined }).toEqual({ ...updates()[0], audio: undefined })
-          expect(input.transcription.model).toBe("grok-transcribe")
-          expect(input.transcription.keyterms).toEqual(updates()[0].audio.input.transcription.keyterms)
-          expect(Object.keys(output)).toEqual(["format", "speed"])
-        }
-      })
+    test("change during a call with all else as it was", async () => {
+      const { voice, call } = await openCall({ settings: { speed: 1.2, language: "zh", polish: false } })
+      expect(tuned(updates()[0])).toEqual([1.2, "zh"])
+      expect(await voice.settings(call.callID, { speed: 0.8 })).toEqual({ applied: true })
+      await grok.until("session.update", 2)
+      expect(await voice.settings(call.callID, { language: "en-US" })).toEqual({ applied: true })
+      await grok.until("session.update", 3)
+      expect(updates().map(tuned)).toEqual([
+        [1.2, "zh"],
+        [0.8, "zh"],
+        [0.8, "en-US"],
+      ])
+      for (const update of updates().slice(1)) {
+        const { output, input } = update.audio
+        expect({ ...update, audio: undefined }).toEqual({ ...updates()[0], audio: undefined })
+        expect(input.transcription.model).toBe("grok-transcribe")
+        expect(input.transcription.keyterms).toEqual(updates()[0].audio.input.transcription.keyterms)
+        expect(Object.keys(output)).toEqual(["format", "speed"])
+      }
+    })
 
     test("says that going back to auto is not in effect once a language was given", async () => {
-      const { voice, call } = await openCall("direct")
+      const { voice, call } = await openCall()
       expect(await voice.settings(call.callID, { language: "auto" })).toEqual({ applied: true })
       expect(await voice.settings(call.callID, { language: "ja" })).toEqual({ applied: true })
       expect(await voice.settings(call.callID, { language: "auto" })).toEqual({ applied: false })
@@ -2536,7 +2202,7 @@ describe("server plugin", () => {
       ["once turned on during the call", {}, true],
     ] as const)
       test(`polishes with Claude ${how}`, async () => {
-        const { voice, call } = await openCall("direct", { ...input })
+        const { voice, call } = await openCall({ ...input })
         if (turnedOn) expect(await voice.settings(call.callID, { polish: true })).toEqual({ applied: true })
         grok.said(WORDS)
         await eventually(() => voice.prompts.length === 1, "the message")
@@ -2547,7 +2213,7 @@ describe("server plugin", () => {
       })
 
     test("asks no model while polishing is off", async () => {
-      const { voice, call } = await openCall("direct")
+      const { voice, call } = await openCall()
       expect(await voice.settings(call.callID, { polish: false })).toEqual({ applied: true })
       grok.said(WORDS)
       await eventually(() => voice.prompts.length === 1, "the message")
@@ -2556,7 +2222,7 @@ describe("server plugin", () => {
     })
 
     test("says that polishing is not applied without a Claude or Grok model for it, and takes no other", async () => {
-      const { voice, call } = await openCall("direct")
+      const { voice, call } = await openCall()
       voice.models.splice(0, 1, {
         providerID: "openai",
         id: "grok-like",
@@ -2573,7 +2239,7 @@ describe("server plugin", () => {
     })
 
     test("names the Grok model's family when Claude is not set up, and says whose would polish", async () => {
-      const { voice, call } = await openCall("direct")
+      const { voice, call } = await openCall()
       expect(await voice.status()).toMatchObject({ polish: "Claude" })
       voice.models.splice(0, 1, {
         providerID: "xai",
@@ -2591,29 +2257,22 @@ describe("server plugin", () => {
       expect(await voice.status()).toMatchObject({ polish: null })
     })
 
-    test("has no message of theirs to polish in a conversation", async () => {
-      const { voice, call } = await openCall("conversation")
-      expect(await voice.settings(call.callID, { polish: true })).toEqual({ applied: false })
-      expect(voice.notices()).toEqual([])
-    })
-
     test("are not applied to a call that is not the one running", async () => {
-      const { voice } = await openCall("direct")
+      const { voice } = await openCall()
       expect(await voice.settings("another-call", { speed: 1.2 })).toEqual({ applied: false })
       expect(updates()).toHaveLength(1)
     })
 
-    for (const mode of ["direct", "conversation"] as const)
-      test(`are as they are now on the connection a ${mode} call makes again`, async () => {
-        const { voice, call } = await openCall(mode, { settings: { speed: 1.2, language: "zh", polish: false } })
-        await voice.settings(call.callID, { speed: 0.9, language: "auto" })
-        await grok.until("session.update", 2)
-        grok.drop()
-        await grok.until("session.update", 3)
-        expect(tuned(updates()[2])).toEqual([0.9, undefined])
-        // The new connection was never given a language.
-        expect(await voice.settings(call.callID, { language: "auto" })).toEqual({ applied: true })
-      })
+    test("are as they are now on the connection a call makes again", async () => {
+      const { voice, call } = await openCall({ settings: { speed: 1.2, language: "zh", polish: false } })
+      await voice.settings(call.callID, { speed: 0.9, language: "auto" })
+      await grok.until("session.update", 2)
+      grok.drop()
+      await grok.until("session.update", 3)
+      expect(tuned(updates()[2])).toEqual([0.9, undefined])
+      // The new connection was never given a language.
+      expect(await voice.settings(call.callID, { language: "auto" })).toEqual({ applied: true })
+    })
   })
 })
 
@@ -2650,4 +2309,18 @@ test("a setting changed while a connection is being made reaches it once it is t
   tuning.dial()
   tuning.attach(up)
   expect(sent).toHaveLength(1)
+})
+
+test("a reading and a preview take the speeds a call does", () => {
+  const read = { sessionID: "s", messageID: "m", readID: "r" }
+  const preview = { voice: "v", text: "t", readID: "r" }
+  for (const [speed, taken] of [
+    [0.6, false],
+    [0.7, true],
+    [1.5, true],
+    [1.6, false],
+  ] as const) {
+    expect(SaySo.methods.read.input.safeParse({ ...read, speed }).success).toBe(taken)
+    expect(SaySo.methods.preview.input.safeParse({ ...preview, speed }).success).toBe(taken)
+  }
 })

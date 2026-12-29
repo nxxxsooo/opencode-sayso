@@ -6,7 +6,6 @@
 import {
   unavailableText,
   type CallHost,
-  type CallState,
   type Location,
   type ReadAnswer,
   type ReadingEvent,
@@ -15,7 +14,7 @@ import {
   type Started,
   type Unavailable,
 } from "./call/core"
-import { HelperLink, type HelperCallbacks } from "./call/helper"
+import { HelperLink, type HelperListener } from "./call/helper"
 import { english, type MessageKey, type Variables } from "./call/messages"
 import type { Timers } from "./call/timers"
 
@@ -107,28 +106,17 @@ function failureTag(response: RpcResponse) {
 
 export type Callable = { ok: true } | { ok: false; reason: string }
 
-/**
- * Whether the session on screen can start a call, and if not, why. Only the app's own server
- * will do, and only one call runs at a time: a call in another session has to end first.
- */
+/** Whether the session on screen can start a call, and if not, why: only the app's own server will do. */
 export function callable(
   session: { id: string; serverId: string } | null | undefined,
-  call: Pick<CallState, "phase" | "sessionID" | "mode">,
   words: {
     text(key: MessageKey, variables?: Variables): string
     serverName(key: string): string
-    sessionTitle(sessionID: string): string | undefined
   },
 ): Callable {
   if (!session) return { ok: false, reason: words.text("needSession") }
   if (session.serverId !== LOCAL)
     return { ok: false, reason: words.text("remoteSession", { server: words.serverName(session.serverId) }) }
-  const busy = call.phase === "connecting" || call.phase === "live" || call.phase === "closing"
-  // A direct call is not tied to the session it started in: what is said goes to the one on screen.
-  if (busy && call.mode !== "direct" && call.sessionID !== session.id) {
-    const title = (call.sessionID && words.sessionTitle(call.sessionID)) || words.text("anotherSession")
-    return { ok: false, reason: words.text("elsewhere", { title }) }
-  }
   return { ok: true }
 }
 
@@ -194,7 +182,6 @@ export function createHost(desk: Desk) {
       },
       stop: (callID, location, finish) => call("stop", { callID, ...(finish ? { finish } : {}) }, location),
       alive: (callID, location) => call<{ active: boolean }>("alive", { callID }, location),
-      say: (callID, said, location) => call("say", { callID, text: said }, location),
       screen: (callID, screen, location) => call("screen", { callID, ...screen }, location),
       draft: (callID, action, id, location) => call("draft", { callID, action, id }, location),
       hold: (callID, open, location, tap, stops) =>
@@ -218,9 +205,9 @@ export function createHost(desk: Desk) {
             handler({ ...payload, name: type.slice(EVENTS.length) } as ServerEvent)
         }),
     },
-    helper(callbacks: HelperCallbacks) {
+    helper(listener: HelperListener) {
       if (!helper) throw new Error(text("helperMissing", { detail: "the server part named none" }))
-      const link = new HelperLink(callbacks, desk.timers)
+      const link = new HelperLink(listener, desk.timers)
       const process = desk.spawn(helper)
       link.attach({
         write(line) {

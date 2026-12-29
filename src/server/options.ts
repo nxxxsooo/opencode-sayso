@@ -5,7 +5,6 @@
 import { z } from "zod"
 
 import { DEFAULT_LISTS, EngineEntry, RecognitionEntry, SpeechEntry } from "../shared/entries"
-import { Mode } from "../shared/rpc"
 
 const text = z.string().min(1, "must not be empty")
 
@@ -24,29 +23,19 @@ const Options = z.strictObject({
   modelMirror: z.url().optional(),
   /** What tells speech from other sound on the local engine (`detector.ts`). */
   detector: z.enum(["silero", "loudness"]).default("silero"),
-  /**
-   * "direct": what the user says goes to the session on screen as it is, and the session's
-   * answer is read back. "conversation": Grok talks with the user and passes requests on.
-   */
-  mode: Mode.default("direct"),
-  /** Direct mode: milliseconds of quiet after which a stretch of speech is taken as over. */
+  /** Milliseconds of quiet after which a stretch of speech is taken as over. */
   silence: z.number().optional(),
-  /** Direct mode: milliseconds a message is then held for more before it is sent. */
+  /** Milliseconds a message is then held for more before it is sent. */
   hold: z.number().optional(),
   /** Words of the user's own that Grok's transcription is to lean towards. */
   keyterms: z.array(text.max(50)).max(60).optional(),
-  /** Direct mode: the Claude or Grok model that tidies messages, as "provider/id" or "provider/id#variant". */
+  /** The Claude or Grok model that tidies messages, as "provider/id" or "provider/id#variant". */
   polishModel: text.optional(),
-  /** Appended to the voice prompt. */
-  instructions: z.string().optional(),
-  /** Replace the built-in prompt with a Markdown file or a folder of sections. */
-  prompt: text.optional(),
   /** Keep a local JSONL log of each call (default true). */
   log: z.boolean().optional(),
   // The terminal half's, which is given the same options.
   keybinds: z.record(z.string(), z.unknown()).optional(),
   panel: z.boolean().optional(),
-  duck: z.boolean().optional(),
   visual: z.string().optional(),
 })
 export type Options = z.infer<typeof Options>

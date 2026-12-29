@@ -3,9 +3,8 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "opencode-gpt-live",
+      "name": "opencode-sayso",
       "dependencies": {
-        "onnxruntime-web": "1.24.3",
         "zod": "4.1.8",
       },
       "devDependencies": {
@@ -14,6 +13,7 @@
         "@opencode/theme": "2.6.7",
         "@opentui/core": "0.9.19",
         "@types/bun": "latest",
+        "onnxruntime-web": "1.24.3",
         "oxfmt": "0.70.0",
         "oxlint": "1.85.0",
         "typescript": "^5.9.0",

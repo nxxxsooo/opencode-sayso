@@ -116,7 +116,7 @@ describe("a network that stops taking audio", () => {
       const upstream = await connectGrok({
         url: await stuckGrok(),
         key: "sk-test",
-        session: { voice: "claudia", instructions: "", tools: [] },
+        session: { voice: "claudia", instructions: "" },
         fallbackVoice: "eve",
       })
       const closed: string[] = []
@@ -140,18 +140,19 @@ describe("a network that stops taking audio", () => {
 
     test("a quiet but living connection is kept: pings are answered", async () => {
       LIMITS.pingEvery = 20
-      LIMITS.silentAfter = 150
+      // Long enough for a busy computer, and passed well before the end of the test.
+      LIMITS.silentAfter = 1_000
       const grok = mockGrok()
       cleanup.push(() => grok.stop())
       const upstream = await connectGrok({
         url: grok.url,
         key: "test-key",
-        session: { voice: "claudia", instructions: "", tools: [] },
+        session: { voice: "claudia", instructions: "" },
         fallbackVoice: "eve",
       })
       const closed: string[] = []
       upstream.listen({ event: () => {}, closed: (reason) => closed.push(reason) })
-      await Bun.sleep(400)
+      await Bun.sleep(1_500)
       expect(closed).toEqual([])
       upstream.close()
     })

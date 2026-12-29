@@ -18,6 +18,7 @@ function harness(clock = new FakeClock(), speaker: Speaker = { playEnd: 0 }) {
   let clears = 0
   /** The speaker takes no audio: no helper is connected, or it has fallen too far behind. */
   const deaf = { on: false }
+  const logged: Record<string, unknown>[] = []
   const wire = new Wire(
     {
       send: (message) => sent.push(message as Sent),
@@ -31,6 +32,7 @@ function harness(clock = new FakeClock(), speaker: Speaker = { playEnd: 0 }) {
       },
       micTime: (position) => mic.get(position),
       error: (message) => errors.push(message),
+      log: (entry) => logged.push(entry),
     },
     {
       began: (id, at) => hearing.push(`began ${id} ${at === undefined ? "unknown" : at - 1_000_000}`),
@@ -77,6 +79,7 @@ function harness(clock = new FakeClock(), speaker: Speaker = { playEnd: 0 }) {
     return result
   }
   return {
+    logged,
     wire,
     clock,
     sent,
@@ -290,6 +293,7 @@ describe("the mouth", () => {
     h.grok.words(other, "好，停了。")
     expect(h.played()).toBe(0)
     expect(h.cancelled()).toEqual([other])
+    expect(h.logged).toEqual([{ type: "other-words", id: other, text: "好，停了。" }])
     h.grok.sound(other, 2)
     h.grok.done(other, "cancelled")
     const ours = h.grok.created()
@@ -300,6 +304,21 @@ describe("the mouth", () => {
     h.clock.advance(5_000)
     await flush()
     expect(said.spoken?.how).toBe("heard")
+  })
+
+  test("knows its text by the words, though Grok leaves out the quotation marks", () => {
+    const h = harness()
+    h.say("“讲”和“练”的新版也还在跑。")
+    const ours = h.grok.created()
+    h.grok.sound(ours, 1)
+    h.grok.words(ours, "“")
+    expect(h.cancelled()).toEqual([])
+    expect(h.played()).toBe(0)
+    h.grok.words(ours, "讲和练的新版")
+    h.grok.sound(ours, 2)
+    expect(h.cancelled()).toEqual([])
+    expect(h.logged).toEqual([])
+    expect(h.played()).toBe(3)
   })
 
   test("tells Grok's answer to what was just said from the text it asked for, by which came first", () => {

@@ -1,5 +1,5 @@
 /**
- * Direct mode: the call is the user's voice into a session and that session's answers read
+ * The call is the user's voice into a session and that session's answers read
  * back to them, with no second model in between.
  *
  * What they say becomes a message when they have finished a thought: the speech service
@@ -17,13 +17,12 @@
  */
 import type { Plugin } from "@opencode/plugin"
 
-import type { DraftState, DropReason, NewPage, TaskStatus } from "../shared/rpc"
-import { lastRead, toolLabel } from "./bridge"
+import type { DraftState, DropReason, FollowUp, NewPage, TaskStatus } from "../shared/rpc"
+import { toolLabel } from "./activity"
+import { systemClock, type Clock } from "./clock"
 import { audible, decides, viewOf, type Said } from "./consent"
-import { clip } from "./context"
 import type { Judgement } from "./ears"
 import { opening, spokenPassage } from "./handoff"
-import { systemClock, type Clock } from "./line"
 import type { CallLog } from "./log"
 import {
   command,
@@ -42,7 +41,7 @@ import {
   type Line,
 } from "./phrases"
 import { withTidied, type Polisher, type Tidied, type Wait } from "./polish"
-import { readable } from "./prose"
+import { clip, readable } from "./prose"
 import type { Hearing, Mouth, Spoken } from "./speech"
 import { working } from "./working"
 
@@ -191,25 +190,17 @@ interface Task {
   id: string
   sessionID: string
   text: string
+  /** The server's name for it, known from the moment the server says it has it. */
   inboxID?: string
   status: TaskStatus
+  /** It is to wait for the work before it: true if so now, false if the client has steered it since. */
+  queued?: boolean
   /** How many replies the session had written when it read this. */
   since?: number
   /** How far the session's work had got when it read this: messages read at the same point are answered together. */
   step?: number
   /** A passage the session wrote for it has been queued for reading. */
   answered?: boolean
-}
-
-/** What happened to a message a session took before the call knew the message's name. */
-interface Early {
-  sessionID: string
-  /** How many replies the session had written when it read the message. */
-  since: number
-  step: number
-  cancelled?: boolean
-  /** The run that read it has ended: how, and with what reply. */
-  over?: { outcome: "done" | "failed" | "cancelled"; error?: string; text: string; texts: number; told?: string }
 }
 
 interface Session {
@@ -227,6 +218,8 @@ interface Session {
   told?: string
   /** `steps` as that last reply was written: more since, and a tool was called after it. */
   textAt?: number
+  /** The queued message a run was started for, until the run has taken anything in. */
+  own?: Task
   /** It read a message he typed: how many replies it had written by then. */
   typed?: number
   /** It is a subagent's. */
@@ -287,8 +280,21 @@ function fromSentence(item: Reading, said: string, heard: number): Reading {
 
 const letters = (text: string) => text.replace(/[\s\p{P}]+/gu, "")
 
+/** Of the messages a run has read, those not answered yet that it read last; all of them if each has its answer. */
+function lastRead<Item extends { step?: number; answered?: boolean }>(running: readonly Item[]) {
+  const waiting = running.filter((task) => !task.answered)
+  const newest = Math.max(...waiting.map((task) => task.step ?? 0))
+  return waiting.length ? waiting.filter((task) => (task.step ?? 0) === newest) : running
+}
+
 /** Too short a text is found in any answer, which says nothing of its being that one. */
 const TELLING = 10
+
+/** Keeps the latest few. */
+function remember(kept: Set<string>, id: string) {
+  kept.add(id)
+  if (kept.size > 64) kept.delete(kept.keys().next().value as string)
+}
 
 const reasonOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
@@ -366,15 +372,22 @@ export class Direct implements Hearing {
   private checking = false
   private checked: Reading | undefined
   private readonly tasks = new Map<string, Task>()
+  /** The interface was last told of work going on. */
+  private atWork = false
   private readonly sessions = new Map<string, Session>()
   /** Sessions whose answers wait for their new name, and what ends the wait. */
   private readonly naming = new Map<string, () => void>()
   /** A session has been renamed during the call. */
   private renames = false
-  /** Messages he typed that no session has read yet. */
-  private readonly typed = new Set<string>()
-  /** What sessions did with messages whose IDs were not known yet. */
-  private readonly early = new Map<string, Early>()
+  /** Messages he typed that no session has read yet, and whether each is queued. */
+  private readonly typed = new Map<string, { sessionID: string; queued: boolean }>()
+  /** What is part of the turn it comes in: what plugins and background work sent, above all. */
+  private readonly joining = new Set<string>()
+  /** Messages read that nothing was known of, and how many replies their session had written by then. */
+  private readonly strays = new Map<string, number>()
+  /** Marks this call's messages, so that each is known as the server says it has it. */
+  private readonly mark = crypto.randomUUID()
+  private followUp: FollowUp = "steer"
   private readonly abort = new AbortController()
   private language: Language = "en"
   private counter = 0
@@ -427,6 +440,11 @@ export class Direct implements Hearing {
     for (const left of this.leftOut.values()) if (follows(left.screen)) left.screen = screen
     for (const [id, kept] of this.begun) if (follows(kept)) this.begun.set(id, screen)
     if (page || this.next()?.parkedUntil !== undefined) this.trySend()
+  }
+
+  /** Messages that go from now on are delivered this way. */
+  follow(followUp: FollowUp) {
+    this.followUp = followUp
   }
 
   /** What the user does to the waiting message by hand. */
@@ -1308,26 +1326,30 @@ export class Direct implements Hearing {
 
   private async deliver(draftID: string, sessionID: string, text: string, tidied?: Tidied) {
     const session = this.session(sessionID)
+    const delivery = this.followUp
     const task: Task = { id: `task_${++this.counter}`, sessionID, text, status: "queued" }
+    if (delivery === "queue") task.queued = true
     this.tasks.set(task.id, task)
     this.lastSession = sessionID
     this.events.task(task.id, text, "queued")
-    this.log?.write({ type: "message", taskID: task.id, sessionID, text, tidied, joined: session.busy })
+    const joins = () => delivery === "steer" && session.busy
+    this.log?.write({ type: "message", taskID: task.id, sessionID, text, tidied, delivery, joined: joins() })
     void this.look(sessionID)
     try {
       const entry = await this.ctx.session.prompt({
         sessionID: sessionID as never,
         text: withTidied(text, tidied),
-        // It joins a run that is under way; the session answers it and carries on.
-        delivery: "steer",
+        // Steered, it joins a run that is under way; queued, it is read once that work is over.
+        delivery,
         metadata: {
           saySo: {
             taskID: task.id,
-            call: { transcript: [], direct: true, joined: session.busy, ...(tidied ? { tidied: tidied.by } : {}) },
+            by: this.mark,
+            call: { direct: true, joined: joins(), ...(tidied ? { tidied: tidied.by } : {}) },
           },
         } as never,
       })
-      task.inboxID = (entry as { id?: string }).id
+      this.received(task, (entry as { id?: string }).id)
     } catch (cause) {
       const detail = reasonOf(cause)
       this.log?.write({ type: "unsent", reason: "failed", text, detail })
@@ -1341,29 +1363,17 @@ export class Direct implements Hearing {
     this.events.draft({ id: draftID, state: "sent", text, sessionID })
     // What is still waiting stays on the strip.
     this.reshow()
-    const early = task.inboxID === undefined ? undefined : this.early.get(task.inboxID)
-    if (!early || task.inboxID === undefined) return
-    // The session was quicker than the answer that it had the message.
-    this.early.delete(task.inboxID)
-    if (early.cancelled) return this.setStatus(task, "cancelled")
-    task.since = early.since
-    task.step = early.step
-    this.setStatus(task, "running")
-    const over = early.over
-    if (!over) {
-      // The run goes on. A passage it has written since is this message's answer.
-      if (session.texts > early.since && session.text !== session.told) this.wrote(session, session.text, false)
-      return
-    }
-    if (over.outcome !== "done") {
-      this.setStatus(task, over.outcome, over.error)
-      if (over.outcome === "failed")
-        this.enqueue({ kind: "line", text: line("failed", this.language), sessionID: session.id })
-      return
-    }
-    this.setStatus(task, "done")
-    if (over.texts <= early.since || over.text === over.told || over.text === session.told) return
-    this.answer(session, over.text)
+  }
+
+  /** The server has the message. Its event has said so before, unless that was missed. */
+  private received(task: Task, inboxID: string | undefined) {
+    if (task.inboxID || !inboxID) return
+    task.inboxID = inboxID
+    const texts = this.strays.get(inboxID)
+    if (texts === undefined) return
+    this.wasRead(task, texts)
+    const session = this.session(task.sessionID)
+    if (!session.busy) this.answerRead(session)
   }
 
   /** Reads of a reply the passage it marks, or else how it opens. */
@@ -1423,7 +1433,9 @@ export class Direct implements Hearing {
     if (!sessionID) return this.events.notice("There is no session to stop")
     this.queue = this.queue.filter((item) => item.kind !== "answer" || item.sessionID !== sessionID)
     await this.ctx.session.interrupt({ sessionID: sessionID as never, resume: false }).catch(() => undefined)
-    for (const task of this.openTasks(sessionID)) this.setStatus(task, "cancelled")
+    // What is queued behind that work stays in the session's queue.
+    for (const task of this.openTasks(sessionID)) if (!this.waiting(task)) this.setStatus(task, "cancelled")
+    this.idle()
   }
 
   // Reading aloud
@@ -1435,6 +1447,7 @@ export class Direct implements Hearing {
    * Speaking, or `stopReading`, ends it.
    */
   replay(sessionID: string, messageID: string, pieces: readonly string[]) {
+    if (this.winding) return
     void this.look(sessionID)
     const over = this.reading
     const asked = over?.kind === "question" && this.asking?.requestID === over.requestID ? over : undefined
@@ -1466,6 +1479,7 @@ export class Direct implements Hearing {
    * answer is read whole first. Another preview stops.
    */
   preview(voice: string, text: string, readID: string) {
+    if (this.winding) return
     this.stopPreview()
     this.queue.push({ kind: "preview", text, voice, readID, tries: 0 })
     this.pump()
@@ -1791,6 +1805,7 @@ export class Direct implements Hearing {
   /** The request stays open on screen, and what they say next is for the session again. */
   private toScreen(asking: Asking) {
     this.asking = undefined
+    this.screenBound.add(asking.requestID)
     this.queue = this.queue.filter((item) => item.requestID !== asking.requestID)
     this.sayLine("onScreen")
   }
@@ -1867,16 +1882,43 @@ export class Direct implements Hearing {
     this.events.task(task.id, task.text, status, detail)
   }
 
-  /** Something happened to a message before the server had said what its name is. */
-  private ahead(inboxID: string, early: { sessionID: string; cancelled?: boolean }) {
-    const session = this.session(early.sessionID)
-    this.early.set(inboxID, { since: session.texts, step: session.steps, ...this.early.get(inboxID), ...early })
-    if (this.early.size > 64) this.early.delete(this.early.keys().next().value as string)
+  /** Queued and not taken up: it is no part of what the session is doing. */
+  private waiting(task: Task) {
+    return task.status === "queued" && !!task.queued
   }
 
-  private wasRead(task: Task) {
-    if (task.status !== "queued") return
-    task.since = this.session(task.sessionID).texts
+  private taskOf(inboxID: string) {
+    return [...this.tasks.values()].find((task) => task.inboxID === inboxID)
+  }
+
+  private working(sessionID: string) {
+    return this.openTasks(sessionID).some((task) => !this.waiting(task))
+  }
+
+  private activity(busy: boolean, label?: string) {
+    this.atWork = busy
+    this.events.activity(busy, label)
+  }
+
+  /**
+   * The display of work is one for the whole call: it is cleared only when no session is at work
+   * on a message of theirs.
+   */
+  private idle() {
+    if (!this.atWork) return
+    if (![...this.sessions.values()].some((session) => session.busy && this.working(session.id))) this.activity(false)
+  }
+
+  private cancelled(task: Task) {
+    this.setStatus(task, "cancelled")
+    this.idle()
+  }
+
+  private wasRead(task: Task, texts = this.session(task.sessionID).texts) {
+    // One given up with a run that ended before reading it can still be taken up by the next.
+    const givenUp = (task.status === "failed" || task.status === "cancelled") && task.since === undefined
+    if (task.status !== "queued" && !givenUp) return
+    task.since = texts
     task.step = this.session(task.sessionID).steps
     this.setStatus(task, "running")
   }
@@ -1912,14 +1954,33 @@ export class Direct implements Hearing {
       case "session.inbox.enqueued": {
         // His own words come as a user's message without the call's mark. What plugins and
         // background work send is synthetic.
-        const item = data.item as { type?: string; payload?: { metadata?: { saySo?: unknown } } } | undefined
-        if (item?.type !== "user" || item.payload?.metadata?.saySo || typeof data.inboxID !== "string") return
-        this.typed.add(data.inboxID)
-        if (this.typed.size > 64) this.typed.delete(this.typed.values().next().value as string)
+        const item = data.item as
+          | { type?: string; delivery?: string; payload?: { metadata?: { saySo?: { by?: string; taskID?: string } } } }
+          | undefined
+        if (typeof data.inboxID !== "string") return
+        if (item?.type !== "user") return remember(this.joining, data.inboxID)
+        const saySo = item.payload?.metadata?.saySo
+        if (saySo) {
+          const task = saySo.by === this.mark ? this.tasks.get(saySo.taskID ?? "") : undefined
+          if (task) task.inboxID = data.inboxID
+          return
+        }
+        this.typed.set(data.inboxID, { sessionID, queued: item.delivery === "queue" })
+        if (this.typed.size > 64) this.typed.delete(this.typed.keys().next().value as string)
+        return
+      }
+      case "session.inbox.delivery.changed": {
+        if (typeof data.inboxID !== "string") return
+        const queued = data.delivery === "queue"
+        const known = this.taskOf(data.inboxID) ?? this.typed.get(data.inboxID)
+        if (known) known.queued = queued
+        // One left by an earlier call: steered, it is part of the turn it comes in.
+        else if (queued) this.joining.delete(data.inboxID)
+        else remember(this.joining, data.inboxID)
         return
       }
       case "permission.asked": {
-        if (!this.openTasks(sessionID).length || typeof data.id !== "string") return
+        if (this.openTasks(sessionID).every((task) => this.waiting(task)) || typeof data.id !== "string") return
         const what = Array.isArray(data.resources) ? clip(data.resources.join(", "), 120) : undefined
         const asked = { action: String(data.action ?? "continue"), what }
         this.requests.set(data.id, sessionID)
@@ -1943,37 +2004,48 @@ export class Direct implements Hearing {
         return
       case "session.inbox.delivered": {
         if (typeof data.inboxID !== "string") return
+        const session = this.session(sessionID)
+        session.own = undefined
+        const task = this.taskOf(data.inboxID)
+        const typed = this.typed.get(data.inboxID)
+        const known = task ?? typed ?? this.joining.delete(data.inboxID)
+        if (!known) {
+          this.strays.set(data.inboxID, session.texts)
+          if (this.strays.size > 64) this.strays.delete(this.strays.keys().next().value as string)
+        }
+        // A queued message is taken up once the turn before it is over, within the same run. One
+        // left by an earlier call is not known to be queued: the turn is over if it ended in a reply.
+        if (task?.queued || typed?.queued || (!known && this.replied(session))) this.turnOver(session)
         if (this.typed.delete(data.inboxID)) {
           this.session(sessionID).typed = this.session(sessionID).texts
           void this.look(sessionID)
           return
         }
-        const task = [...this.tasks.values()].find((item) => item.inboxID === data.inboxID)
-        if (task) return this.wasRead(task)
-        // The event can come before the message's ID is known.
-        this.ahead(data.inboxID, { sessionID })
+        if (task) this.wasRead(task)
         return
       }
       case "session.inbox.cancelled": {
         if (typeof data.inboxID !== "string" || this.typed.delete(data.inboxID)) return
-        const task = [...this.tasks.values()].find((item) => item.inboxID === data.inboxID)
-        if (task && (task.status === "queued" || task.status === "running")) this.setStatus(task, "cancelled")
-        if (!task) this.ahead(data.inboxID, { sessionID, cancelled: true })
+        const task = this.taskOf(data.inboxID)
+        if (task && (task.status === "queued" || task.status === "running")) this.cancelled(task)
         return
       }
       case "session.execution.started": {
         const session = this.session(sessionID)
         session.busy = true
         session.known = true
+        // A steered message ahead of it, or one he typed, is what the run was started for.
+        session.own = [...this.typed.values()].some((typed) => typed.sessionID === sessionID)
+          ? undefined
+          : this.openTasks(sessionID, "queued").find((task) => task.inboxID)
         session.text = ""
         session.told = undefined
-        if (this.openTasks(sessionID).length) this.events.activity(true, "thinking")
+        if (this.openTasks(sessionID).length) this.activity(true, "thinking")
         return
       }
       case "session.tool.input.started":
         this.session(sessionID).steps++
-        if (typeof data.name === "string" && this.openTasks(sessionID).length)
-          this.events.activity(true, toolLabel(data.name))
+        if (typeof data.name === "string" && this.working(sessionID)) this.activity(true, toolLabel(data.name))
         return
       case "session.text.ended":
         if (typeof data.text === "string" && data.text.trim()) this.wrote(this.session(sessionID), data.text)
@@ -1998,12 +2070,10 @@ export class Direct implements Hearing {
    * The session wrote a reply. A passage it marks for reading aloud, while messages from the
    * call are being worked on, is their answer and is read as soon as it is written.
    */
-  private wrote(session: Session, text: string, fresh = true) {
-    if (fresh) {
-      session.text = text
-      session.texts++
-      session.textAt = ++session.steps
-    }
+  private wrote(session: Session, text: string) {
+    session.text = text
+    session.texts++
+    session.textAt = ++session.steps
     const running = this.openTasks(session.id, "running")
     const passage = running.length ? spokenPassage(text) : undefined
     if (!passage) return
@@ -2017,41 +2087,58 @@ export class Direct implements Hearing {
   /**
    * The run is over. Messages it had read are done. If none of its replies marked a passage,
    * the opening of the last one is read; a failure is said; a run that was stopped is not.
+   */
+  private finished(session: Session, outcome: "done" | "failed" | "cancelled", error?: string) {
+    const own = session.own
+    session.busy = false
+    session.own = undefined
+    session.known = true
+    if (this.openTasks(session.id).length) this.activity(false)
+    if (outcome === "done") return this.answerRead(session)
+    session.typed = undefined
+    const read = this.openTasks(session.id, "running")
+    // A run that ends badly before it read anything takes the message that was first in line.
+    // One queued behind that run's work stays in the queue.
+    const steered = this.openTasks(session.id, "queued").find((task) => task.inboxID && !task.queued)
+    const first = steered ?? (own?.status === "queued" ? own : undefined)
+    const hit = read.length ? read : first ? [first] : []
+    for (const task of hit) this.setStatus(task, outcome === "failed" ? "failed" : "cancelled", error)
+    if (outcome === "failed" && hit.length)
+      this.enqueue({ kind: "line", text: line("failed", this.language), sessionID: session.id })
+  }
+
+  /** What it was given has had its reply, and nothing was done since. */
+  private replied(session: Session) {
+    const since = Math.max(0, ...this.openTasks(session.id, "running").map((task) => task.since ?? 0))
+    return session.texts > since && session.textAt === session.steps
+  }
+
+  /** Within a run, one turn is over and the next begins: the next one's answer is its own. */
+  private turnOver(session: Session) {
+    this.answerRead(session)
+    session.told = undefined
+  }
+
+  /**
+   * The work on the messages the session had read is over. They are done.
    *
    * For what he typed, the reply it ended with is read, once for spoken and typed together:
    * only of the session on screen or the one last spoken to, and never of a subagent.
    */
-  private finished(session: Session, outcome: "done" | "failed" | "cancelled", error?: string) {
-    session.busy = false
-    session.known = true
-    // Messages it read whose names are not known yet: how it ended is kept for them.
-    for (const early of this.early.values()) {
-      if (early.sessionID !== session.id || early.cancelled || early.over) continue
-      early.over = { outcome, error, text: session.text, texts: session.texts, told: session.told }
-    }
+  private answerRead(session: Session) {
     const typed = session.typed
     session.typed = undefined
     const read = this.openTasks(session.id, "running")
-    if (this.openTasks(session.id).length) this.events.activity(false)
-    if (outcome === "done") {
-      const unanswered = read.filter((task) => !task.answered)
-      const spoken = unanswered.some((task) => (task.since ?? 0) < session.texts)
-      const onScreen = !this.current.remote && this.current.sessionID === session.id
-      const answersTyped =
-        typed !== undefined &&
-        typed < session.texts &&
-        session.textAt === session.steps &&
-        !session.child &&
-        (onScreen || this.lastSession === session.id)
-      for (const task of read) this.setStatus(task, "done")
-      if ((spoken || answersTyped) && session.text !== session.told) this.answer(session, session.text)
-      return
-    }
-    // A run that ends badly before it read anything takes the message that was first in line.
-    const waiting = this.openTasks(session.id, "queued").find((task) => task.inboxID)
-    const hit = read.length ? read : waiting ? [waiting] : []
-    for (const task of hit) this.setStatus(task, outcome === "failed" ? "failed" : "cancelled", error)
-    if (outcome === "failed" && hit.length)
-      this.enqueue({ kind: "line", text: line("failed", this.language), sessionID: session.id })
+    const unanswered = read.filter((task) => !task.answered)
+    const spoken = unanswered.some((task) => (task.since ?? 0) < session.texts)
+    const onScreen = !this.current.remote && this.current.sessionID === session.id
+    const answersTyped =
+      typed !== undefined &&
+      typed < session.texts &&
+      session.textAt === session.steps &&
+      !session.child &&
+      (onScreen || this.lastSession === session.id)
+    for (const task of read) this.setStatus(task, "done")
+    if ((spoken || answersTyped) && session.text !== session.told) this.answer(session, session.text)
   }
 }

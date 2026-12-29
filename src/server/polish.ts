@@ -5,7 +5,7 @@
  */
 import type { Plugin } from "@opencode/plugin"
 
-import { systemClock, type Clock } from "./line"
+import { systemClock, type Clock } from "./clock"
 import type { CallLog } from "./log"
 
 type Context = Plugin.Context

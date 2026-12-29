@@ -2,13 +2,6 @@ opencode-sayso
 Copyright (c) 2026 mingjian
 Licensed under the MIT License (see LICENSE).
 
-This project contains code from opencode-gpt-live 0.3.0
-(https://github.com/malhashemi/opencode-gpt-live):
-
-  opencode-gpt-live
-  Copyright (c) 2026 M. Adel Alhashemi
-  Licensed under the MIT License.
-
 The opencode-sayso-host audio helper builds with third-party software, each under its own
 license. The main components:
 

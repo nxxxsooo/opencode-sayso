@@ -5,7 +5,7 @@
  * Its replies are shaped as Hex 0.0.0-dev-2405's: after a stop it transcribes for a moment, and a
  * meeting in which nothing was said is then gone.
  */
-import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 export interface FakeHex {
@@ -29,7 +29,7 @@ export interface FakeHex {
 }
 
 const PROGRAM = `
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 const file = import.meta.dir + "/hex.json"
 const hex = JSON.parse(readFileSync(file, "utf8"))
 const args = process.argv.slice(2).filter((each) => each !== "--json")
@@ -70,12 +70,14 @@ if (first === "status") {
     meeting: { id: third, timestamp_ms: meeting.timestamp_ms, status: live ? "recording" : "complete", in_progress: live },
     entries: meeting.entries,
   }))
+  appendFileSync(import.meta.dir + "/shown", ".")
 } else fail("unknown command")
 `
 
 export function fakeHex(directory: string) {
   const program = path.join(directory, "hex")
   const file = path.join(directory, "hex.json")
+  const shown = path.join(directory, "shown")
   writeFileSync(program, `#!${process.execPath}\n${PROGRAM}`)
   chmodSync(program, 0o755)
   const read = () => JSON.parse(readFileSync(file, "utf8")) as FakeHex
@@ -93,6 +95,8 @@ export function fakeHex(directory: string) {
     program,
     read,
     change,
+    /** How many times a transcript was asked for and given. */
+    shown: () => (existsSync(shown) ? readFileSync(shown).length : 0),
     /** A line that has just ended, `lasted` long, as Hex adds it once it has cut and read it. */
     say(who: "me" | "them", text: string, lasted = 800) {
       change((hex) => {

@@ -1,5 +1,5 @@
 /**
- * The local voice: the connection direct mode uses, made of parts on this side. Speech is cut
+ * The local voice: the connection a call uses, made of parts on this side. Speech is cut
  * into stretches here (`vad.ts`), taken down by a recognizer (`recognize.ts`), and texts are
  * spoken by the first speaker that can (`speak.ts`).
  *
@@ -576,6 +576,7 @@ export async function connectLocal(input: {
       if (!closed) vad.add(pcm, own)
     },
     busy: () => vad.open || pending.size > 0,
+    switched: () => vad.restart(),
     cut() {
       setTimeout(() => {
         if (!closed) vad.end()

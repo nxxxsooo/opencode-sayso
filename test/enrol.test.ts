@@ -445,3 +445,54 @@ describe("a voice that is read in", () => {
     expect(f.calls[0]).toBe("server.start")
   })
 })
+
+describe("a command the helper refuses", () => {
+  test("a link refused because a call began says that a call is on", async () => {
+    const server = { busy: false }
+    const f = fakeCall()
+    f.helper.connect = async () => {
+      server.busy = true
+      const message = "no audio relay answers"
+      // As the helper link does it: the command's failure, then the event.
+      f.event({ type: "error", id: 3, message, fatal: false })
+      throw new Error(message)
+    }
+    const enrol = new Enrol(
+      f.host,
+      {
+        call: async () =>
+          server.busy ? { enrolled: false, busy: true } : { enrolled: false, url: "ws://x/", token: "t" },
+        location: () => LOCATION,
+        prepare: async () => {},
+        calling: () => false,
+        showing: () => true,
+      },
+      () => {},
+    )
+    await enrol.record()
+    await settle()
+    expect(enrol.busy).toBe(true)
+    expect(enrol.error).toBeUndefined()
+  })
+
+  test("a refused question about access does not end the reading", async () => {
+    const f = fakeCall()
+    f.helper.access = async () => {
+      f.event({ type: "error", id: 1, message: "no", fatal: false })
+      throw new Error("no")
+    }
+    const enrol = new Enrol(
+      f.host,
+      {
+        call: async () => ({ enrolled: false, url: "ws://x/", token: "t" }),
+        location: () => LOCATION,
+        prepare: async () => {},
+        calling: () => false,
+        showing: () => true,
+      },
+      () => {},
+    )
+    await enrol.record()
+    expect(enrol.phase).toBe("reading")
+  })
+})

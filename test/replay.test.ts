@@ -35,7 +35,7 @@ test("a long answer asked for in full is all there, and so is a long passage", a
   expect(await passageOf(messages, "ses", "a1")).toBe(long)
 })
 
-const on = (phase: string, mode: string, reconnecting = false) => reading({ phase, mode, reconnecting } as never)
+const on = (phase: string) => reading({ phase } as never)
 
 describe("the button", () => {
   test("is for an answer that opens a paragraph with the mark", () => {
@@ -43,13 +43,9 @@ describe("the button", () => {
     expect(marked("开头写 🔊 的段落会被朗读。")).toBe(false)
   })
 
-  test("is there while a direct call is on, also while it connects again", () => {
-    expect([on("live", "direct"), on("connecting", "direct", true)]).toEqual([true, true])
-    expect([on("live", "conversation"), on("connecting", "direct"), on("idle", "direct")]).toEqual([
-      false,
-      false,
-      false,
-    ])
+  test("is there while a call is on, also while it connects again", () => {
+    expect([on("live"), on("reconnecting"), on("reading")]).toEqual([true, true, true])
+    expect([on("connecting"), on("idle")]).toEqual([false, false])
   })
 })
 

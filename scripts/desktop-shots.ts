@@ -76,7 +76,6 @@ const SHOTS: Shot[] = [
   // Narrower than 768 points the side region is gone and the transcript is a view of its own.
   { name: "narrow", demo: "listening", size: "700x800" },
   { name: "more", demo: "direct", menu: true },
-  { name: "more-conversation", demo: "listening", menu: true },
   { name: "narrow-direct", demo: "direct", size: "420x800" },
   { name: "narrow-reading", demo: "reading", size: "420x800" },
   { name: "narrow-direct-muted", demo: "direct-muted", size: "420x800" },
@@ -126,11 +125,11 @@ export const createViews = (ctx, source, actions) => {
     opened = true
     setTimeout(() => ctx.GetService("Tabs").Open({ server: "local", directory: NEW_PAGE }), 1500)
   }
-  // A real direct call is told what it is on; the canned one is not.
+  // A real call is told what it is on; the canned one is not.
   const using = { engine: ctx.GetService("I18n").T("page.name.local"), voice: "Aria" }
   const state = () => {
     const call = source.state()
-    return call.mode === "direct" && !call.using ? { ...call, using } : call
+    return call.using ? call : { ...call, using }
   }
   return views(
     {

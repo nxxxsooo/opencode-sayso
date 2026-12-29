@@ -85,9 +85,9 @@ how much, is for xAI to say. This way in is new and has not been through a real 
 
 ChatGPT sign-ins are not supported.
 
-## Usage
+## Using it
 
-1. Run `/voice`, or press <kbd>ctrl</kbd>+<kbd>x</kbd> <kbd>v</kbd>. Without a session open, the call starts in a new
+1. Start a call with `/voice` or <kbd>ctrl</kbd>+<kbd>x</kbd> <kbd>v</kbd>. From a screen with no session, it makes
    one.
 2. Talk. "Add a dark mode toggle to the settings page, then run the tests." The strip shows your words as they are
    taken down, then "Sending in a moment", then the message in the session.
@@ -109,6 +109,10 @@ ChatGPT sign-ins are not supported.
 - With no session on screen your words wait on the strip for 30 seconds, and the call says so. Open a session and
   they go to it; otherwise they are dropped, and the strip says that too.
 - A session on another server cannot be reached by voice. The call says so and nothing is sent.
+- While the session works, a spoken message follows the desktop app's **Follow-up behaviour** (Settings > General), as
+  a typed one does: it steers the work, or waits its turn and shows as queued. The app shows a plugin this setting only
+  while a session on screen is working, so after you change it, a message sent before then goes the old way. Until it
+  has been seen once, and in the terminal, spoken messages steer.
 - Not sent: silence, and speech that is only "嗯", "呃", "那个", "um", "uh" and the like. "好", "可以" and "继续" are
   messages.
 - What you type during a call goes as typed, with nothing of the call. Its answer is read once, when the run is over:
@@ -129,32 +133,32 @@ A phrase counts only when it is everything you said in one breath. Inside a sent
 | "允许", "允许一次", "可以", "yes", "allow"        | After a permission question (local engine): allow it this once.           |
 | "拒绝", "不行", "不可以", "no", "reject"          | After a permission question (local engine): reject it.                    |
 
-**Permission requests.** Only a direct call on the local engine can decide one by voice, because there this project's
+**Permission requests.** Only a call on the local engine can decide one by voice, because there this project's
 own code asks the question and judges the words. Anything else said after such a question is no answer: it is not
 sent, and the question is asked once more; after a second such answer the request is left to the screen. Words whose
 beginning the call did not catch answer nothing. If the screen changes from the question's start to yours (another
 session, a new session's page, none), the question is decided on screen only, even if you come back, and what you say
-goes to the session you are looking at (a bare answer to the session that waits is not sent). With Grok, in direct and in conversation mode, requests are decided
-on screen only: the voice says that one is waiting, and nothing said allows or rejects it. In a direct call such words
+goes to the session you are looking at (a bare answer to the session that waits is not sent). With Grok, requests are decided
+on screen only: the voice says that one is waiting, and nothing said allows or rejects it. Such words
 are ordinary speech, sent to the session like any other.
 
 A request is spoken of once it has waited a moment, so one the app approves by itself is not, and the reading stops
 when the request is decided. Where only the screen decides, what is asked for is not read out: you hear which session
 asks, and whether it wants to run a command, change a file, and so on.
 
-The strip above the prompt shows what is being taken down and what the session is doing. The panel on the right shows
-every message sent to your session and every passage read to you.
+The strip above the prompt says what the call is doing, in the desktop app's words: what you are saying, between
+quotation marks, what the session is at, your level and the keys. The transcript panel opens with `/voice-panel`: every
+message sent to your session and every passage read to you. It does not open by itself unless you set `panel`.
 
-| Command          | Key                                       | What it does                                    |
-| ---------------- | ----------------------------------------- | ----------------------------------------------- |
-| `/voice`         | <kbd>ctrl</kbd>+<kbd>x</kbd> <kbd>v</kbd> | Start or end a call                             |
-| `/voice-mute`    | <kbd>ctrl</kbd>+<kbd>y</kbd>              | Mute or unmute your microphone                  |
-| `/voice-panel`   | <kbd>ctrl</kbd>+<kbd>s</kbd>              | Show or hide the transcript panel               |
-| `/voice-send`    |                                           | Send what you said now, without the wait        |
-| `/voice-discard` |                                           | Drop what you said instead of sending it        |
-| `/voice-stop`    |                                           | End the call (alias `/hangup`)                  |
-| `/voice-new`     |                                           | Start a call without the earlier calls' context |
-| `/voice-pick`    |                                           | Choose the voice                                |
+| Type             | Or press                                  | To                                      |
+| ---------------- | ----------------------------------------- | --------------------------------------- |
+| `/voice`         | <kbd>ctrl</kbd>+<kbd>x</kbd> <kbd>v</kbd> | call, or hang up                        |
+| `/voice-mute`    | <kbd>ctrl</kbd>+<kbd>y</kbd>              | close your microphone, or open it again |
+| `/voice-panel`   | <kbd>ctrl</kbd>+<kbd>s</kbd>              | open or close the list of what was said |
+| `/voice-send`    |                                           | send your words without waiting         |
+| `/voice-discard` |                                           | throw your words away unsent            |
+| `/voice-stop`    |                                           | hang up (also `/hangup`)                |
+| `/voice-pick`    |                                           | pick another voice                      |
 
 ### In the desktop app
 
@@ -162,28 +166,26 @@ Press the waveform button in the composer's toolbar, run `/voice`, or press <kbd
 (<kbd>ctrl</kbd>+<kbd>alt</kbd>+<kbd>V</kbd> elsewhere). A strip above the composer shows the call's stage, your
 microphone's level, what you are saying, what the session is doing, and the engine and voice in use. Its buttons are
 icons: three dots, the microphone (mute) and a red hang up, with a stop left of the microphone while something is being
-read. The three dots open a menu with Read again, the voice panel, the transcript and the settings; in conversation
-mode it can also start the call over without its history. While a message waits the strip has Send now and Discard.
+read. The three dots open a menu with Read again, the voice panel, the transcript and the settings. While a message waits the strip has Send now and Discard.
 The transcript is a panel you open from that menu or with `/voice-panel`; it never opens by itself.
 
-| Command          | Key                                              | What it does                                    |
-| ---------------- | ------------------------------------------------ | ----------------------------------------------- |
-| `/voice`         | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>V</kbd>             | Start or end a call                             |
-| `/voice-mute`    | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>V</kbd> | Tap: mute or unmute. Hold: see below            |
-| `/voice-panel`   |                                                  | Show or hide the transcript panel               |
-| `/voice-send`    |                                                  | Send what you said now, without the wait        |
-| `/voice-discard` |                                                  | Drop what you said instead of sending it        |
-| `/voice-stop`    |                                                  | End the call                                    |
-| `/voice-new`     |                                                  | Start a call without the earlier calls' context |
-| `/voice-pick`    |                                                  | Choose the voice (`/voice-pick eve`)            |
+| Command          | Key                                              | What it does                             |
+| ---------------- | ------------------------------------------------ | ---------------------------------------- |
+| `/voice`         | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>V</kbd>             | Start or end a call                      |
+| `/voice-mute`    | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>V</kbd> | Tap: mute or unmute. Hold: see below     |
+| `/voice-panel`   |                                                  | Show or hide the transcript panel        |
+| `/voice-send`    |                                                  | Send what you said now, without the wait |
+| `/voice-discard` |                                                  | Drop what you said instead of sending it |
+| `/voice-stop`    |                                                  | End the call                             |
+| `/voice-pick`    |                                                  | Choose the voice (`/voice-pick eve`)     |
 
 - **Play any answer** (desktop app). Every answer has a play button at the right end of the row under it, and the same
   in the message's menu, with a call on or without. (The app gives plugins no place in that row: the button is drawn
-  onto it on OpenCode 2.6.7, and stands just under it on other versions.) It reads the answer's prose and skips code, tables, diagrams, link addresses, paths and tool output; a paragraph marked 🔊 is read
+  onto it on OpenCode 2.6.7, and stands just under it on other versions.) It reads the answer's prose, and tables row by row, and skips code, diagrams, link addresses, paths and tool output; a paragraph marked 🔊 is read
   once. With no call it is read by the engine a call would be on, without a microphone or recognition. With Grok that is the
   voice chosen on its card at the speed set, over xAI's text-to-speech (US$15 per million characters, so about two cents
   for a long answer); where Grok cannot be reached the local or system voice reads, and you are told. With the local
-  engine it uses the speech list, and the speech service stops about a minute after the last reading. In a call it goes to the call's voice; conversation mode has no replay.
+  engine it uses the speech list, and the speech service stops about a minute after the last reading. In a call it goes to the call's voice.
   An answer it cuts short is read after it. The same button, or the strip's stop, ends the playing; so does another
   button, starting a call, or speaking.
 - **Hold the mute key to talk** (desktop app). Held, the microphone is the opposite of what it was, for as long as you
@@ -192,9 +194,8 @@ The transcript is a panel you open from that menu or with `/voice-panel`; it nev
   third of a second is a tap, unless speech was already heard during it, and a tap never stops or restarts a reading. If the window loses focus, the
   key is held for 60 seconds or the audio helper fails while you hold it, the microphone ends up muted, and stays so
   until you open it. While a call is connecting, before the audio helper runs, the key does nothing.
-  This needs no extra permission on macOS. On Linux the key only mutes and unmutes. In conversation mode holding only
-  changes the microphone.
-- **Muting keeps what you were saying** (direct mode). Mute by a tap or the button with a message still in the making
+  This needs no extra permission on macOS. On Linux the key only mutes and unmutes.
+- **Muting keeps what you were saying.** Mute by a tap or the button with a message still in the making
   and it stays on the strip, with send and discard, and is not sent on its own until you unmute.
 - **Push to talk** (desktop app, off until you switch it on under Settings > Say So > General). Every call starts
   muted and no sound goes out before that. Hold <kbd>Space</kbd> to speak and let go to send; tap it to keep the
@@ -236,36 +237,48 @@ that it starts at once.
   call ends; reading stops, and an answer still being worked on goes on. To a call, the minutes are written first, then
   the call connects, also when they could not be written. In a narrow window the call has this under its three dots.
 
-The aura is an image in terminals with the kitty graphics protocol (Ghostty, kitty) and in
-[herdr](https://github.com/herdrdev/herdr), and half-block characters everywhere else.
+In the terminal the Say So character shows the state of a call: above the transcript, smaller at the top of the
+sidebar, and, where neither of those is on screen, smallest at the start of the call strip. It is an image in
+[herdr](https://github.com/herdrdev/herdr) and half-block characters everywhere else. The footer, and the strip beside another character, show its eyes on a small patch of orange. The colours
+are Say So's own (`src/tui/brand.ts`), in a set for dark and one for light themes: lime for you (violet on a light
+theme) and orange for what is read.
+
+| State                            | The character                                                                         | Eyes      |
+| -------------------------------- | ------------------------------------------------------------------------------------- | --------- |
+| Connecting, or connecting again  | A dot travels along its mouth                                                         | `· `      |
+| macOS asking for the microphone  | Wide eyes, a round mouth, a question mark                                             | `??`      |
+| Listening                        | Head tilted, dots beside it                                                           | `••`      |
+| Hearing you                      | Wider eyes, bars beside it that move with your voice                                  | `●●`      |
+| A message waiting to be sent     | Looks right, three dots beside it                                                     | `››`      |
+| The session or the voice at work | A raised eyebrow, looking about                                                       | `••` `˙˙` |
+| Reading                          | Smiling eyes, a mouth and a hop that move with the sound, between two quotation marks | `^^`      |
+| Muted                            | Eyes closed, a flat mouth                                                             | `--`      |
+| Hanging up                       | Eyes closed, smiling                                                                  | `··`      |
+| The call failed                  | Crossed eyes (in the panel and sidebar only)                                          | `××`      |
 
 ## Configuration
 
 Every option is optional.
 
-| Option         | Default                                                    | Description                                                                                                                  |
-| -------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `mode`         | `"direct"`                                                 | `"direct"`, or `"conversation"`: talk with Grok, which passes work on (see below).                                           |
-| `engines`      | Grok, then Local                                           | What a call is made on, first to last. See [Engines, recognition and speech](#engines-recognition-and-speech).               |
-| `recognition`  | Hex                                                        | What the local engine takes speech down with, first to last.                                                                 |
-| `speech`       | none                                                       | What the local engine reads with, first to last. It needs at least one.                                                      |
-| `voices`       | `~/.config/opencode-sayso/voices`                          | Local engine: the [folder of voices](#the-folder-of-voices). `~` is your home folder.                                        |
-| `voiceModel`   | the default model                                          | Local engine: a Qwen model folder to use in its place. See [The speech model](#the-speech-model).                            |
-| `modelMirror`  | `HF_ENDPOINT`, else huggingface.co                         | Where the default model is downloaded from, unless one is picked on the settings page.                                       |
-| `detector`     | `"silero"`                                                 | What tells speech from other sound, the Silero detector or `"loudness"` alone. On Grok see below.                            |
-| `silence`      | `1000`                                                     | Direct mode: milliseconds of quiet after which a stretch of speech is taken as over.                                         |
-| `keyterms`     |                                                            | Words of your own, such as names, that Grok's transcription is to lean towards: up to 60, of 50 characters each.             |
-| `hold`         | `1000`                                                     | Direct mode, terminal: milliseconds a message then waits for you to go on. In the desktop app, "Wait for more" decides.      |
-| `polishModel`  | Claude Haiku, else a non-reasoning Grok                    | Direct mode, with polishing on: the model that tidies a message, as `"provider/id"` or `"provider/id#variant"`.              |
-| `instructions` |                                                            | Conversation mode: extra instructions appended to the voice prompt, such as a tone.                                          |
-| `prompt`       |                                                            | Conversation mode: a Markdown file or folder that replaces the built-in prompt ([details](../src/server/prompts/README.md)). |
-| `keybinds`     | `{ toggle: "<leader>v", mute: "ctrl+y", panel: "ctrl+s" }` | Keys for `toggle`, `mute`, `panel`, `stop`, `new` and `voice`. A key, a list of keys, or `false`.                            |
-| `panel`        | `true`                                                     | Open the transcript panel when a call starts, if the terminal is at least 140 columns wide.                                  |
-| `duck`         | `false`                                                    | In the terminal: turn other apps' audio down during calls, restored after.                                                   |
-| `log`          | `true`                                                     | Keep a local log of each call.                                                                                               |
-| `visual`       | automatic                                                  | Force the aura's drawing method: `kitty`, `herdr` or `blocks`.                                                               |
+| Option        | Default                                                    | Description                                                                                                      |
+| ------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `engines`     | Grok, then Local                                           | What a call is made on, first to last. See [Engines, recognition and speech](#engines-recognition-and-speech).   |
+| `recognition` | Hex                                                        | What the local engine takes speech down with, first to last.                                                     |
+| `speech`      | none                                                       | What the local engine reads with, first to last. It needs at least one.                                          |
+| `voices`      | `~/.config/opencode-sayso/voices`                          | Local engine: the [folder of voices](#the-folder-of-voices). `~` is your home folder.                            |
+| `voiceModel`  | the default model                                          | Local engine: a Qwen model folder to use in its place. See [The speech model](#the-speech-model).                |
+| `modelMirror` | `HF_ENDPOINT`, else huggingface.co                         | Where the default model is downloaded from, unless one is picked on the settings page.                           |
+| `detector`    | `"silero"`                                                 | What tells speech from other sound, the Silero detector or `"loudness"` alone. On Grok see below.                |
+| `silence`     | `1000`                                                     | Milliseconds of quiet after which a stretch of speech is taken as over.                                          |
+| `keyterms`    |                                                            | Words of your own, such as names, that Grok's transcription is to lean towards: up to 60, of 50 characters each. |
+| `hold`        | `1000`                                                     | Terminal: milliseconds a message then waits for you to go on. In the desktop app, "Wait for more" decides.       |
+| `polishModel` | Claude Haiku, else a non-reasoning Grok                    | With polishing on: the model that tidies a message, as `"provider/id"` or `"provider/id#variant"`.               |
+| `keybinds`    | `{ toggle: "<leader>v", mute: "ctrl+y", panel: "ctrl+s" }` | Keys for `toggle`, `mute`, `panel`, `stop` and `voice`. A key, a list of keys, or `false`.                       |
+| `panel`       | `false`                                                    | Open the transcript panel when a call starts, if the terminal is at least 140 columns wide.                      |
+| `log`         | `true`                                                     | Keep a local log of each call.                                                                                   |
+| `visual`      | automatic                                                  | Force the character's drawing method: `herdr` or `blocks`.                                                       |
 
-On a Grok call in direct mode the Silero detector decides what Grok is sent: the user's speech and nothing else, with
+On a Grok call the Silero detector decides what Grok is sent: the user's speech and nothing else, with
 each turn ended on this computer, since Grok bills a connection that detects turns itself for as long as it is open.
 With `detector` set to `"loudness"`, or where the detector cannot be loaded, Grok hears the whole call.
 
@@ -301,7 +314,7 @@ minute later. A gateway that refuses a form field sent twice gets no `keyterms`.
 **Changing the engine during a call.** Put another engine first, or switch off the one in use, and it takes over the
 call between two things said: nothing is sent twice, a muted microphone stays muted, and an open permission request
 is put again, never taken as approved. The strip says that it is switching. If the new engine cannot be reached the
-call stays on the old one and says so. This is for direct calls; conversation mode needs Grok.
+call stays on the old one and says so.
 
 Where the chosen voice gives no sound, the macOS system voice reads instead, and you are told once in the call. After
 two texts in a row it reads until the call ends. No other voice of the list steps in. "Use the system voice when a voice
@@ -334,13 +347,13 @@ A call asks the Grok engine first and goes on to the next one only when Grok has
 is connected; a key that is turned away is reported as it is. Put `local` first to call on your own computer by
 choice.
 
-## How it works
+## What runs where
 
 ```mermaid
-flowchart LR
+flowchart TB
   you((You)) <-->|microphone, speaker| host["opencode-sayso-host<br/>Rust: devices, echo cancellation"]
   host <-->|"PCM over a loopback WebSocket"| server["Server plugin<br/>key, relay, turn-taking"]
-  tui["Terminal plugin<br/>aura, transcript, keys"] <-->|stdio JSON| host
+  tui["Terminal plugin<br/>character, transcript, keys"] <-->|stdio JSON| host
   tui <-->|RPC| server
   server <-->|"realtime WebSocket"| grok["Grok voice"]
   server -->|"your words, stop, permissions"| main["Your OpenCode session"]
@@ -373,7 +386,7 @@ it again. A cough in that moment gets the same line.
 
 ### Local engine
 
-A direct call can do without Grok. Speech is told from other sound and cut into sentences on your computer (the
+A call can do without Grok. Speech is told from other sound and cut into sentences on your computer (the
 Silero voice activity detector), taken down by the recognizer in use, and the answers are read by the voice in use. The rest of the call is the same: the message, the fixed phrases,
 permissions, interrupting.
 
@@ -501,7 +514,6 @@ the next answer is tried again. These notices show on the strip for a few second
 the ones for a call that cannot start or ends because Grok cannot take it and the local engine cannot either (the quota
 is called used up only when the refusal says so, with the time it returns where given), are in the app's language; the technical reason is in the call log. The voice setting does not apply to the local engine; the speed setting
 does, by stretching the sound without changing its pitch.
-Conversation mode needs Grok.
 
 ### Only my voice
 
@@ -536,12 +548,6 @@ is left cannot stop a reading unless it is as clear as a voice in the room for a
 are what the call was just saying are never sent as yours: a notice says they were left out. Headphones avoid all of
 it.
 
-### Conversation mode
-
-With `"mode": "conversation"` the call is a conversation with Grok's model instead: it answers as you speak, passes
-your requests to the session through function tools (send, steer, status, read, stop, list permissions, hang up), and
-tells you the result. It has no control in the interface.
-
 The [architecture guide](architecture.md) covers each part, and the [development guide](development.md)
 covers testing a call without a microphone.
 
@@ -575,7 +581,7 @@ covers testing a call without a microphone.
 | "No sound is arriving from …"                                 | The microphone delivers silence: switch it on, unmute it, or pick another input in the system.           |
 | "Microphone access is turned off for …"                       | Allow it for the named app in System Settings → Privacy & Security → Microphone, then call.              |
 | A different voice answers, with a notice                      | Grok does not offer the configured voice; the fallback is in use.                                        |
-| A sentence is sent in two parts                               | You paused for longer than the wait. Raise `hold`, or say the rest: it joins the running work.           |
+| A sentence is sent in two parts                               | You paused for longer than the wait. Raise `hold`, or say the rest: it follows as another message.       |
 | The first word after a pause is missing                       | It began as Grok started its own answer (see "What it costs"). Check the strip before it goes.           |
 | "The gateway has no Grok account free …"                      | The Grok quota is used up, or wait two minutes. Set up the [local engine](#local-engine).                |
 | "Hex cannot take speech down (…), so whisper does."           | Hex has no model it can use: pick an installed one in Hex. Until then speech goes to the next.           |

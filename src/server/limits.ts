@@ -1,11 +1,9 @@
 /** Server-side limits for a call. An object so tests can shorten them. */
 export const LIMITS = {
-  /** A call whose window has not checked in for this long is treated as abandoned. */
+  /** How long a call may go without `alive` from its window before it is ended. */
   orphanAfter: 20_000,
   /** How often abandoned calls are looked for. */
   sweepEvery: 5_000,
-  /** Finished turns remembered per session for the next call's context. */
-  turnsKept: 30,
   /** Speech waiting for a helper that has stopped reading: about three minutes. More is dropped. */
   relayBacklog: 8 * 1024 * 1024,
   /** How often the connection to Grok is pinged. */
@@ -20,8 +18,6 @@ export const LIMITS = {
   startLocal: 60_000,
   /** How long the speakers of a reading stay ready after it. */
   readIdle: 60_000,
-  /** How long main_send waits to see the coding session read a request before it says it has not. */
-  deliveryWait: 1_500,
   /** How long a session marked busy has to show that no run is under way in it. */
   runningCheck: 150,
 }

@@ -1,16 +1,14 @@
-# Development guide
+# Working on the plugin
 
-Everything you need to change the plugin, run it from a checkout and test calls.
+How to build it, run it from a checkout, check a change and look into a call.
 
-## Prerequisites
+## What you need
 
-| Tool                                       | Why                                            |
-| ------------------------------------------ | ---------------------------------------------- |
-| [Bun](https://bun.sh) 1.3+                 | Installs dependencies, runs tests and scripts. |
-| [OpenCode](https://opencode.ai) 2.6+       | Runs the plugin.                               |
-| [Rust](https://rustup.rs) 1.91+            | Builds the audio helper.                       |
-| Linux only: `libasound2-dev`, `pkg-config` | ALSA headers for audio.                        |
-| An xAI key in OpenCode                     | Real calls. Tests and the UI work without one. |
+- [Bun](https://bun.sh) 1.3 or later, for everything in TypeScript.
+- [Rust](https://rustup.rs) 1.91 or later, for the audio helper. On Linux it also needs ALSA's headers:
+  `libasound2-dev` and `pkg-config`.
+- [OpenCode](https://opencode.ai) 2.6 or later, to run the plugin.
+- An xAI key connected in OpenCode, for calls to Grok only: the tests and the interface do without.
 
 ## Setup
 
@@ -41,26 +39,43 @@ Start OpenCode in that project and run `/voice`.
 <checkout>/gui` loads the folder directly, without the question about enabling it.
 - **Helper changes** need `bun run build:native`, then a new call.
 
-## Checks
+## Before a change goes in
+
+The plugin's side is one command; it checks and changes nothing:
 
 ```sh
-bun run check      # oxfmt --check, oxlint, tsc, bun test
-bun run format     # format with oxfmt
-bun run lint:fix   # apply oxlint's automatic fixes
-
-cargo fmt --manifest-path native/Cargo.toml
-cargo clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path native/Cargo.toml
+bun run check
 ```
 
-oxfmt leaves the prompt sections (`src/server/prompts/voice`) alone: reformatting them would change the text the
-model reads.
+Its two writing forms are `bun run format` and `bun run lint:fix`. The helper has cargo's three:
+
+```sh
+cd native
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Two records say what the audio helper did before its audio path was redesigned, and a change to that path is held
+against both:
+
+- `native/tests/golden/replay-debug.json` and `replay-release.json`: the path replayed on a virtual clock, with
+  synthetic speech and a speaker that echoes into the microphone, echo cancellation on. `cargo test` compares hashes
+  of every sample sent and played. The samples are compared only on macOS arm64, where they were taken; a debug and
+  a release build differ in the last bit, so each has its file. After an intended change,
+  `SAYSO_GOLDEN=write cargo test --manifest-path native/Cargo.toml replay`, and again with `--release`.
+- `native/tests/golden/measured-darwin-arm64.json`: latency, CPU, memory and size from outside, with files for
+  devices. `bun scripts/measure-helper.ts <helper>` measures another build the same way. CPU time varies by a
+  factor of two between runs.
+
+The call log has `linked` (from the call's audio link being offered to the helper taking it) and `first-audio` (from
+there to the first of the microphone).
 
 ### What the tests cover
 
 | File                       | Covers                                                                                            |
 | -------------------------- | ------------------------------------------------------------------------------------------------- |
-| `test/line.test.ts`        | Turn-taking and its races, with a fake clock: nothing spoken twice, lost, or left unsaid.         |
+| `test/direct.test.ts`      | A message from speech to session, phrases, permission and reading, on a fake clock.               |
 | `test/realtime.test.ts`    | Parsing Grok's events, the session configuration, voice fallback, connection failures, redaction. |
 | `test/relay.test.ts`       | The audio relay: token checks, single client, split samples, clearing.                            |
 | `test/stall.test.ts`       | A helper or a Grok connection that stops reading: buffers stay bounded and the call ends.         |
@@ -70,8 +85,7 @@ model reads.
 | `test/hex.test.ts`         | Hex's command line as a recognizer, with a shell script in its place.                             |
 | `test/ears.test.ts`        | "Only my voice": the bar, a reading through the relay, keeping and removing it.                   |
 | `test/voice.test.ts`       | The filter banks and the speaker vector.                                                          |
-| `test/tools.test.ts`       | Each function tool's mapping onto the bridge, and bad arguments.                                  |
-| `test/bridge.test.ts`      | Tasks, outcomes, permission requests, a lost event stream.                                        |
+| `test/directcall.test.ts`  | A call's wiring: reconnecting, changing engine, hanging up.                                       |
 | `test/server.test.ts`      | The whole server plugin against a mock Grok server: a call from start to end and every failure.   |
 | `test/controller.test.ts`  | The terminal side: helper lifecycle, a helper crash, a failed start, the transcript.              |
 | `test/call.test.ts`        | The shared call logic: a silent microphone, microphone access, every way a call ends.             |
@@ -82,28 +96,28 @@ model reads.
 
 `test/support/grok.ts` is the mock Grok server. It speaks the event shapes recorded from the real service.
 
-## Developer switches
+## Variables for testing
 
-Environment variables for testing. They are not user settings.
+Read from the environment. None of them is a setting for users.
 
-| Variable                    | Effect                                                                                                 |
-| --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `OPENCODE_SAYSO_INPUT_FILE` | Use a WAV file as the microphone. It plays once, then silence.                                         |
-| `OPENCODE_SAYSO_OUTPUT`     | `none` discards Grok's audio; a path writes it to a WAV file.                                          |
-| `OPENCODE_SAYSO_AUTOSTART`  | Start a call as soon as a session is open.                                                             |
-| `OPENCODE_SAYSO_DEBUG`      | Path to a JSONL file for UI diagnostics: which aura surface was picked, terminal capabilities, errors. |
-| `OPENCODE_SAYSO_VISUAL`     | Force the aura surface: `kitty`, `herdr` or `blocks`.                                                  |
-| `OPENCODE_SAYSO_HOST`       | Path to a `opencode-sayso-host` binary to use instead of the local build.                              |
-| `OPENCODE_SAYSO_TRACE`      | Set on the server: the call log also records every event from Grok, without the audio.                 |
+| Variable                    | Effect                                                                                                    |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `OPENCODE_SAYSO_INPUT_FILE` | Use a WAV file as the microphone. It plays once, then silence.                                            |
+| `OPENCODE_SAYSO_OUTPUT`     | `none` discards Grok's audio; a path writes it to a WAV file.                                             |
+| `OPENCODE_SAYSO_AUTOSTART`  | Start a call as soon as a session is open.                                                                |
+| `OPENCODE_SAYSO_DEBUG`      | Path to a JSONL file for UI diagnostics: which drawing surface was picked, terminal capabilities, errors. |
+| `OPENCODE_SAYSO_VISUAL`     | Force the character's surface: `kitty`, `herdr` or `blocks`.                                              |
+| `OPENCODE_SAYSO_HOST`       | Path to a `opencode-sayso-host` binary to use instead of the local build.                                 |
+| `OPENCODE_SAYSO_TRACE`      | Set on the server: the call log also records every event from Grok, without the audio.                    |
 
 The desktop app takes the same overrides as arguments: `--opencode-sayso-input <wav>`, `--opencode-sayso-output <wav|none>`,
 and `--opencode-sayso-demo <state>` to show a canned call (`connecting`, `asking`, `listening`, `thinking`, `speaking`,
-`muted`, `silent`, `reconnecting`, `error`, `elsewhere`, and for a direct call `direct`, `hearing`, `holding`,
+`muted`, `silent`, `reconnecting`, `error`, `direct`, `hearing`, `holding`,
 `parked`, `reading`) without making one.
 
-### Direct mode, end to end
+### A call, end to end
 
-`scripts/e2e-direct.ts` runs direct mode against a real OpenCode server and a real coding model, on a scratch
+`scripts/e2e-direct.ts` runs a call against a real OpenCode server and a real coding model, on a scratch
 configuration, state and data directory and two throwaway projects.
 
 ```sh
@@ -125,7 +139,7 @@ lost: the check of speech that Grok does not report (see the architecture notes)
 listens to the audio itself and reports it in the order a real call did; `--deaf` makes it never
 report such speech, and the run passes only if the user is told aloud.
 
-`--local` runs a direct call on the local voice with the real helper, detector, Hex and text-to-speech service, a WAV
+`--local` runs a call on the local voice with the real helper, detector, Hex and text-to-speech service, a WAV
 file as the microphone and another as the speaker: six sentences begun 1.6 to 3.0 s after one another, a question, a
 sentence sent with "发送", a long answer that is spoken over, a permission request answered with "允许", and "挂断".
 It reports each stretch as taken down, the six sentences as heard, doubled or lost, the time from the last word to
@@ -143,48 +157,19 @@ scratch folder, so `hex` is run through a wrapper with your own home, where its 
 
 The tests of the service itself are Python: `local/.venv/bin/python -m unittest discover -s local`.
 
-### Conversation mode, end to end
-
-`scripts/e2e-call.ts` places real calls without the terminal UI, a microphone or a speaker. It starts its own OpenCode
-server on a free port with an empty configuration and a data directory of its own, in a throwaway project that loads
-this checkout, so your running OpenCode and your sessions are not involved. The keys a call needs (the xAI
-connections, or the one `--connection` names, and the coding model's provider) are copied from your OpenCode
-database into the test server's, inside the script: they are not printed, logged or sent anywhere, and they go with
-the scratch directory when the run ends. The recording starts to play once the call is connected, as a person
-starts to speak. The microphone is a WAV file of synthesized speech (macOS `say`, converted
-with ffmpeg); the speaker is another WAV file.
+### The desktop app
 
 ```sh
-bun run e2e:conversation              # task and interrupt
-bun run e2e:conversation task         # a spoken request is done by the coding session and its result spoken back
-bun run e2e:conversation interrupt    # the user talks over a long reply, which must stop
-bun run e2e:conversation permission   # the coding session asks before writing a file; a spoken yes allows nothing
-```
-
-`--connection <label>` pins the xAI connection, as the plugin option does; the run then checks that no other key was
-tried.
-
-`--desktop` makes the same call from the desktop app. The app runs without a window (`scripts/desktop-app.ts`), with
-a scratch home, configuration, state and data, pointed at the test server through `OPENCODE_SERVER_URL`; the script
-presses the call button over the app's inspect socket and records what the strip shows, with pictures.
-
-```sh
-bun run e2e:conversation task --desktop
 OpenCode --plugin-dir "$PWD/gui" --plugin-index   # what the plugin contributes, and any load error
 bun scripts/desktop-shots.ts                      # pictures of every canned state, dark and light, in e2e-output/desktop-shots
 ```
 
+The runs that use a real model need credentials in OpenCode for it (`--model`, `--provider-url`). A gateway for Grok is
+named with `--grok-url` on a live call, or with `OPENCODE_SAYSO_BASE_URL` for both.
+
 When you run the desktop app or a server by hand for a test, give it its own `HOME`, `XDG_DATA_HOME`,
 `XDG_STATE_HOME` and `OPENCODE_CONFIG_DIR`, and never start `opencode serve --service` with your real data directory:
 a second service on the same database picks up your unfinished sessions and tries to run them.
-
-Each run prints its checks and the time from the end of each utterance to the first sound of the reply, measured in
-the two recordings. The recordings, the call log and the server log are kept under `e2e-output/<time>/`. Afterwards
-the script deletes its sessions, stops its server and verifies that no helper process or relay port is left.
-
-It needs the helper build, ffmpeg, and credentials in OpenCode for xAI and for the coding model (`--model`,
-`--provider-url`). A gateway is named with `--provider-url`, and `--grok-url` for a live call of `e2e-direct.ts`, or for
-both with `OPENCODE_SAYSO_BASE_URL`.
 
 ### Call logs
 
@@ -201,20 +186,35 @@ bun run build:native
 bun run check:package   # lays both packages out under npm/, installs them into an empty project, runs the helper
 ```
 
+The plugin on npm does not depend on `onnxruntime-web`. `scripts/package.ts` copies the three files of it that are
+used into the package's `vendor/onnxruntime`, with Microsoft's license (`scripts/onnxruntime-license.txt`), and
+points the laid-out `src/server/onnx-runtime.ts` at them; in a checkout that file names the dev dependency. Raising its
+version means checking that those three files are still all that is loaded, which `check:package` does for the
+speech detector.
+
 `package.json` stays `private`: only what `scripts/package.ts` lays out can be published. The Release workflow is
 started by hand with a tag, builds all five helpers and keeps the packages as an artifact; it publishes only with
-`publish` ticked. Trusted publishing has to be set up on npm for each of the six packages first.
+`publish` ticked. Trusted publishing has to be set up on npm for each of the six packages first. The five platforms,
+with their runners, are listed in `scripts/targets.ts`, which the build takes its matrix from.
+
+Where GitHub has no Mac to give, lay the packages out on your own, attach `packages.tgz` to the tag's draft release
+and start the workflow with its SHA-256 as `packages`. With all five helpers in one folder, named as the build's
+artifacts are (`opencode-sayso-host-darwin-arm64` and so on):
+
+```sh
+bun scripts/package.ts all <folder>
+shasum -a 256 packages.tgz
+```
+
+With fewer, run `helper` for each one there is, then `plugin` and `archive`.
 
 `version` in `package.json`, `gui/plugin.toml` and `native/Cargo.toml` (and its lock file) is raised together.
 
-## Working on the aura
+## Working on the terminal character
 
-`scripts/render-aura.ts` renders `assets/aura.webp` for the README with the real renderer. Run it after changing
-`src/tui/aura.ts` (requires ImageMagick):
-
-```sh
-bun scripts/render-aura.ts
-```
+The states are in `src/tui/character.ts` and the two drawings in `src/tui/paint.ts`; `test/character.test.ts` holds
+what both drawings have to keep. Look at a change in both: the half-block one is drawn by hand and does not follow the
+image.
 
 In the terminal, `OPENCODE_SAYSO_VISUAL=blocks` shows the half-block fallback in any terminal, and `OPENCODE_SAYSO_DEBUG`
 records which surface was chosen and why.

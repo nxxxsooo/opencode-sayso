@@ -3,108 +3,118 @@
 Say So has three parts: a server plugin, a terminal plugin, and a native audio helper. This guide explains
 what each part owns, how a call flows through them, and the constraints that shaped the design.
 
-A call runs in one of two modes, chosen by the plugin option `mode`. In **direct mode**, the default, the voice is
-only the user's input and the reading of the session's output: what they say goes to the session on screen as they
-said it, and a passage of the session's answer is read back. In **conversation mode** the user talks with Grok's
-model, which passes work to the session through function tools. The two share the helper, the relay, the key
-handling, the RPC and both interfaces; they differ in what sits between the Grok connection and the session.
+The voice is only the user's input and the reading of the session's output: what they say goes to the session on
+screen as they said it, and a passage of the session's answer is read back.
 
 ```mermaid
-flowchart LR
-  subgraph Terminal["OpenCode terminal (per window)"]
-    tui["Terminal plugin<br/>src/tui"]
-    host["opencode-sayso-host<br/>native/"]
+flowchart TB
+  session["Coding session"]
+  subgraph opencode["OpenCode server, one for all windows"]
+    plugin["Server plugin (src/server)<br/>holds the keys, decides what is sent and read"]
   end
-  subgraph Server["OpenCode server (shared)"]
-    server["Server plugin<br/>src/server"]
-    main["Coding session"]
+  subgraph window["One window"]
+    ui["Interface (src/tui or gui)<br/>what is shown, what is asked"]
+    helper["Audio helper (native)<br/>microphone, speaker"]
   end
-  grok["Grok voice<br/>realtime API"]
+  voice["Grok voice, or this computer's"]
 
-  tui <-->|"stdio NDJSON"| host
-  tui <-->|"RPC sayso"| server
-  host <-->|"loopback WebSocket: PCM16, 24 kHz"| server
-  server <-->|"realtime WebSocket (holds the key)"| grok
-  server -->|"direct: the user's words<br/>conversation: main_* tools"| main
-  main -.->|"events"| server
+  ui -- "rpc: sayso" --> plugin
+  ui -- "stdio, a line of JSON at a time" --> helper
+  helper -- "PCM16 at 24 kHz, loopback WebSocket" --- plugin
+  plugin -- "speech in, speech out" --- voice
+  plugin -- "your words" --> session
+  session -. "what it does and answers" .-> plugin
 ```
 
-## Repository map
+## Where things are
 
-| Path                            | What lives there                                                                           |
-| ------------------------------- | ------------------------------------------------------------------------------------------ |
-| `index.ts`                      | Server plugin entry.                                                                       |
-| `tui.ts`                        | Terminal plugin entry. The only file that imports `@opentui/core` at runtime (see below).  |
-| `src/shared/rpc.ts`             | The `SaySo` RPC contract between the two plugins: methods, events and their schemas.       |
-| `src/server/index.ts`           | Server plugin: the call lifecycle, key selection, continuity between calls.                |
-| `src/server/realtime.ts`        | The Grok wire contract: connecting, the session configuration, parsing events.             |
-| `src/server/direct.ts`          | Direct mode: the message and its hold, its session, fixed phrases, permission, reading.    |
-| `src/server/wire.ts`            | Direct mode: ears and mouth on the Grok connection, with Grok's own answers kept out.      |
-| `src/server/directcall.ts`      | Direct mode: a call's wiring (relay, connection, reconnects, events to the interface).     |
-| `src/server/phrases.ts`         | Direct mode: the fixed phrases, the sounds that are no message, the call's own lines.      |
-| `src/shared/entries.ts`         | The three lists (engines, recognition, speech): their schema, names and first values.      |
-| `src/server/lists.ts`           | The lists as stored, and the keys their entries name.                                      |
-| `src/server/kinds.ts`           | What each kind of entry is made into.                                                      |
-| `src/server/voices.ts`          | The folder of voices: what is in it, its model, and moving `qwen` entries into it.         |
-| `src/server/trial.ts`           | Trying one entry, and playing a sentence with a speech output.                             |
-| `src/server/local.ts`           | Direct mode: the local engine, which stands in for the Grok connection.                    |
-| `src/server/ears.ts`            | "Only my voice": the enrolled voice, and what each stretch is taken for.                   |
-| `src/server/voice.ts`           | The speaker vector of a stretch of speech.                                                 |
-| `src/server/speak.ts`           | Local engine: the speech outputs, tried in order.                                          |
-| `src/server/vad.ts`             | Local voice: where speech begins and ends in the microphone stream.                        |
-| `src/server/detector.ts`        | Local voice: whether a piece of audio is speech (Silero, or loudness).                     |
-| `src/server/recognize.ts`       | Local voice: the speech recognizers, tried in order.                                       |
-| `local/`                        | Local voice: the text-to-speech service ([its contract](../local/README.md)).              |
-| `src/server/speech.ts`          | The two small interfaces direct mode is written against: `Hearing` and `Mouth`.            |
-| `src/server/handoff.ts`         | What the session's model is told beside a spoken message, and the passage it marks.        |
-| `src/server/line.ts`            | Conversation mode: who may speak, what is still owed to the user, interruptions.           |
-| `src/server/relay.ts`           | The per-call loopback audio link to the helper.                                            |
-| `src/server/tools.ts`           | Conversation mode: the function tools Grok can call and how each maps onto the bridge.     |
-| `src/server/bridge.ts`          | Conversation mode: acts on the coding session: tasks, status, permissions, its events.     |
-| `src/server/prompt.ts`          | Conversation mode: loads the voice prompt: built-in sections, user override, placeholders. |
-| `src/server/prompts/`           | Conversation mode: the voice prompt, one Markdown file per section.                        |
-| `src/server/context.ts`         | Conversation history quoted as data, and agent text made speakable.                        |
-| `src/server/auth.ts`            | Reads the keys of OpenCode's xAI integration.                                              |
-| `src/server/log.ts`             | The per-call JSONL log.                                                                    |
-| `gui/call/core.ts`              | The call as both interfaces run it: state, helper lifecycle, RPC events, heartbeats.       |
-| `gui/call/helper.ts`            | The helper's protocol over any transport.                                                  |
-| `gui/call/messages.ts`          | Everything the call logic says, by key, with the English text.                             |
-| `gui/plugin.toml`               | Desktop plugin manifest: the `process` and `server-rpc` capabilities.                      |
-| `gui/init.ts`                   | Desktop plugin entry: services, slots, panel, commands, which session may call.            |
-| `gui/host.ts`                   | How the desktop side reaches the server plugin and the helper process.                     |
-| `gui/ui/`                       | The desktop call button, strip and transcript panel.                                       |
-| `gui/page.ts`, `gui/ui/page.ts` | The settings page: what it holds and does, and its drawing.                                |
-| `gui/locales/`                  | Desktop strings: en, zh, zht, de.                                                          |
-| `gui/demo.ts`                   | Canned calls for looking at the desktop views (`--opencode-sayso-demo`).                   |
-| `src/tui/index.ts`              | Terminal plugin: commands, keys, slots, starting calls.                                    |
-| `src/tui/controller.ts`         | The terminal's adapter around the shared call logic.                                       |
-| `src/tui/helper.ts`             | Finds the locally built helper and runs it as a child process.                             |
-| `src/tui/ui.ts`                 | The status strip, transcript panel, aura view, footer badge and the frame clock.           |
-| `src/tui/aura.ts`               | The aura renderer: RGBA frames from voice level and speaker.                               |
-| `src/tui/surface.ts`            | Where frames are shown: kitty graphics, herdr's graphics API, or half-block text.          |
-| `src/tui/herdr.ts`              | herdr's `pane.graphics.stream` client.                                                     |
-| `native/src/main.rs`            | Helper entry and command loop.                                                             |
-| `native/src/link.rs`            | The helper's end of the loopback audio link.                                               |
-| `native/src/audio/`             | Devices (CPAL), resampling, echo cancellation and noise suppression (sonora).              |
-| `native/src/duck.rs`            | Turning other apps' audio down during calls, per operating system.                         |
-| `scripts/`                      | The headless end-to-end calls, the desktop app driver, and the README aura renderer.       |
+| File                                           | What it holds                                                                               |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `index.ts`                                     | What OpenCode loads into its server.                                                        |
+| `tui.ts`                                       | What the terminal loads, and the one place OpenTUI is imported as code (see below).         |
+| `src/shared/rpc.ts`                            | The `SaySo` RPC contract between the two plugins: methods, events and their schemas.        |
+| `src/server/index.ts`                          | Server plugin: the call lifecycle, key selection, continuity between calls.                 |
+| `src/server/realtime.ts`                       | The Grok wire contract: connecting, the session configuration, parsing events.              |
+| `src/server/direct.ts`                         | The message and its hold, its session, fixed phrases, permission, reading.                  |
+| `src/server/wire.ts`                           | Ears and mouth on the Grok connection, with Grok's own answers kept out.                    |
+| `src/server/directcall.ts`                     | A call's wiring (relay, connection, reconnects, events to the interface).                   |
+| `src/server/phrases.ts`                        | The fixed phrases, the sounds that are no message, the call's own lines.                    |
+| `src/shared/entries.ts`                        | The three lists (engines, recognition, speech): their schema, names and first values.       |
+| `src/server/lists.ts`                          | The lists as stored, and the keys their entries name.                                       |
+| `src/server/kinds.ts`                          | What each kind of entry is made into.                                                       |
+| `src/server/voices.ts`                         | The folder of voices: what is in it, its model, and moving `qwen` entries into it.          |
+| `src/server/trial.ts`                          | Trying one entry, and playing a sentence with a speech output.                              |
+| `src/server/local.ts`                          | The local engine, which stands in for the Grok connection.                                  |
+| `src/server/ears.ts`                           | "Only my voice": the enrolled voice, and what each stretch is taken for.                    |
+| `src/server/voice.ts`                          | The speaker vector of a stretch of speech.                                                  |
+| `src/server/speak.ts`                          | Local engine: the speech outputs, tried in order.                                           |
+| `src/server/vad.ts`                            | Local voice: where speech begins and ends in the microphone stream.                         |
+| `src/server/detector.ts`                       | Local voice: whether a piece of audio is speech (Silero, or loudness).                      |
+| `src/server/recognize.ts`                      | Local voice: the speech recognizers, tried in order.                                        |
+| `local/`                                       | Local voice: the text-to-speech service ([its contract](../local/README.md)).               |
+| `src/server/speech.ts`                         | The two small interfaces a call is written against: `Hearing` and `Mouth`.                  |
+| `src/server/handoff.ts`                        | What the session's model is told beside a spoken message, and the passage it marks.         |
+| `src/server/relay.ts`                          | The per-call loopback audio link to the helper.                                             |
+| `src/server/activity.ts`                       | What a run is doing, by the tool it calls.                                                  |
+| `src/server/clock.ts`                          | The clock and its timers, so tests can move time.                                           |
+| `src/server/auth.ts`                           | Reads the keys of OpenCode's xAI integration.                                               |
+| `src/server/log.ts`                            | What is kept on this machine of each call.                                                  |
+| `gui/call/core.ts`                             | The call as both interfaces run it: how it starts, what arrives while it runs, how it ends. |
+| `gui/call/types.ts`                            | A call's state, the server's methods and events, and what an interface provides.            |
+| `gui/call/reports.ts`                          | What the server tells of a running call that only changes what is shown.                    |
+| `gui/call/transcript.ts`                       | A call's entries: turns, messages and notices.                                              |
+| `gui/call/watch.ts`                            | Heartbeats, a dead microphone, and what the strip says for a while.                         |
+| `gui/call/stage.ts`                            | Whether the call is listening or speaking.                                                  |
+| `gui/call/explain.ts`                          | Failures and refusals in words.                                                             |
+| `gui/call/helper.ts`                           | The helper's protocol over any transport.                                                   |
+| `gui/call/messages.ts`                         | Everything the call logic says, by key, with the English text.                              |
+| `gui/plugin.toml`                              | Desktop plugin manifest: the `process` and `server-rpc` capabilities.                       |
+| `gui/init.ts`                                  | Desktop plugin entry: services, slots, panel, commands, which session may call.             |
+| `gui/host.ts`                                  | How the desktop side reaches the server plugin and the helper process.                      |
+| `gui/ui/`                                      | The desktop call button, strip and transcript panel.                                        |
+| `gui/page.ts`, `gui/ui/page.ts`                | The settings page: what it holds and does, and its drawing.                                 |
+| `gui/locales/`                                 | Desktop strings: en, zh, zht, de.                                                           |
+| `gui/demo.ts`                                  | Canned calls for looking at the desktop views (`--opencode-sayso-demo`).                    |
+| `src/tui/plugin.ts`                            | Terminal plugin: puts the views in their places and ties the commands to the call.          |
+| `src/tui/commands.ts`                          | The commands, their slash names and keys.                                                   |
+| `src/tui/start.ts`                             | Starting a call from wherever the terminal is, and giving a start up.                       |
+| `src/tui/controller.ts`                        | The terminal's adapter around the shared call logic.                                        |
+| `src/tui/model.ts`                             | Carries the chosen model over to the session a call speaks to.                              |
+| `src/tui/helper.ts`                            | Finds the audio helper and runs it as a child process.                                      |
+| `src/tui/clock.ts`                             | The frame clock that redraws the views.                                                     |
+| `src/tui/strip.ts`                             | The call strip and the footer badge.                                                        |
+| `src/tui/panel.ts`                             | The transcript panel.                                                                       |
+| `src/tui/words.ts`                             | The desktop's view of a call and its English words, for the terminal.                       |
+| `src/tui/spans.ts`, `brand.ts`                 | Coloured text as plain data, and Say So's colours for dark and light themes.                |
+| `src/tui/character.ts`                         | What the character is doing for a call, and its frames as plain data.                       |
+| `src/tui/character-view.ts`                    | The character in the panel and the sidebar.                                                 |
+| `src/tui/paint.ts`                             | Draws a frame: smooth shapes for images, pictures of their own for half-blocks.             |
+| `src/tui/picture.ts`                           | Which way a picture reaches the screen: an image protocol, herdr, or half blocks.           |
+| `src/tui/kitty-graphics.ts`, `herdr-stream.ts` | A picture over the kitty graphics protocol, and over herdr's `pane.graphics.stream`.        |
+| `native/src/main.rs`                           | The helper as a program: its flags, and the loop that takes commands to the call.           |
+| `native/src/call.rs`                           | The helper's call: its states and what each command does.                                   |
+| `native/src/protocol.rs`                       | The lines on stdio: commands, events and their ids.                                         |
+| `native/src/relay.rs`                          | The helper's end of the loopback audio link.                                                |
+| `native/src/audio/pipeline/`                   | What is done to the sound: resampling, echo cancellation, noise suppression (sonora).       |
+| `native/src/audio/pump.rs`                     | The thread that services the pipeline and reports levels.                                   |
+| `native/src/audio/devices/`                    | The devices (CPAL), or WAV files in their place, and what their callbacks do.               |
+| `scripts/`                                     | The headless end-to-end calls and the desktop app driver.                                   |
 
 ## Life of a call
 
-1. **Start.** `/voice` (or the key) runs `start()` in `src/tui/index.ts`. With no session open, it creates one and
+1. **Start.** `/voice` (or the key) runs `start()` in `src/tui/start.ts`. With no session open, it creates one and
    waits for its prompt to mount.
 2. **Helper and call setup, together.** The controller spawns `opencode-sayso-host` and sends `start`, which opens the
    microphone and speaker. At the same time it calls the server plugin's `start` RPC.
    The server picks an xAI key, opens the realtime WebSocket to Grok, sends the session configuration and waits for
-   Grok to confirm it. Then it opens the call's audio relay and returns the relay's URL and one-time token, and the
-   call's `mode`.
+   Grok to confirm it. Then it opens the call's audio relay and returns the relay's URL and one-time token.
 3. **Connect.** The controller passes URL and token to the helper on stdin (`connect`). Audio flows: microphone frames
-   go helper → relay → Grok, speech comes back the same way. With `duck` on, other apps' audio is turned down from here on.
-4. **Talking and work.** See [Direct mode](#direct-mode) and [Conversation mode](#conversation-mode).
+   go helper → relay → Grok, speech comes back the same way.
+4. **Talking and work.** See [Words and reading](#words-and-reading).
 5. **End.** The user says so, runs `/voice`, or presses the key. The server closes the Grok connection and the relay
-   and emits `state`; the controller closes the helper, which restores other apps' audio.
+   and emits `state`; the controller closes the helper.
 
-## Direct mode
+## Words and reading
 
 ```mermaid
 flowchart LR
@@ -153,10 +163,27 @@ A stretch of speech runs from Grok's `speech_started` to its transcript. `Direct
 - The interface is told every step as a `draft` event (`speaking`, `holding`, `parked`, `sent`, `dropped` with a
   reason), and can end the hold either way with the `draft` RPC: send now, or discard.
 
-The message is sent with `ctx.session.prompt` and delivery `steer`, so it joins work under way. Its text is the
-user's words alone. That it was spoken, that a word may be misheard, and that one paragraph beginning with 🔊 will be
+The message is sent with `ctx.session.prompt` and the delivery the interface reports with what is on screen
+(`followUp`): `steer`, which joins work under way, or `queue`, which the session takes up once that work is over. An
+idle session takes up either at once. Its text is the user's words alone. That it was spoken, that a word may be misheard, and that one paragraph beginning with 🔊 will be
 read aloud rides in the message's metadata (`saySo.call.direct`) and is added for the model only, by the plugin's
 `context` hook (`expand()` in `src/server/handoff.ts`). A typed message has no such metadata and is left alone.
+
+The setting is the desktop app's "Follow-up behaviour". A plugin cannot read it: `Composer.Delivery()` shows it only
+while the composer's session is working, and says `send` otherwise, and no signal tells of a change. `gui/init.ts`
+looks on every change of the screen and twice a second during a call, keeps what it last saw in its `Store`, and
+reports `steer` where it never saw any. After a change of the setting, a message that goes before a working session
+has been on screen is delivered the old way. The terminal has no such setting and reports none, which is `steer`.
+
+Each message of a call carries the call's mark and its own task ID in `saySo`, so it is known by the server's name for
+it from `session.inbox.enqueued` on, which comes before anything else about it, however late `session.prompt` returns.
+
+A queued message not yet taken up has joined nothing: the model is not told that it did, a permission request is not put
+by voice for it, stopping the work leaves it queued, and so does a run that fails, unless that run began after the
+message and had taken nothing in. Cancelling it or turning it to steer in the client is followed
+(`session.inbox.cancelled`, `session.inbox.delivery.changed`). The server takes a queued message up within the same run,
+so its delivery ends the turn before it: the messages of that turn are done and its answer is read then. A message queued
+in an earlier call is unknown to the next one, which does not read its answer.
 
 ### The session it goes to
 
@@ -216,7 +243,7 @@ One queue, one text at a time, never over the user's speech and not while a draf
   delivered (plugins and background results send `synthetic` items; a plugin that calls `session.prompt` cannot be told
   from him). When that run succeeds, its last reply is read, if no tool was called after it, the session is on screen or
   the one last spoken to, and it is no subagent's. A passage already read for a spoken message of the same run stands for
-  both. Conversation mode does not do this.
+  both.
 - A permission question, a failed run, and the call's own few lines (`LINES` in `src/server/phrases.ts`).
 - An answer from a session that is not on screen has its title in front. A question always has.
 - When the user speaks, the reading stops and the rest is not said again.
@@ -281,7 +308,7 @@ order of events on that assumption, and `--deaf` plays the worst case, in which 
 
 ### Read again
 
-On a direct call the desktop app puts a speaker button under each answer of a local session that marks a passage, and
+On a call the desktop app puts a speaker button under each answer of a local session that marks a passage, and
 the same item in the message's menu (`gui/replay.ts`). The `replay` RPC carries only the message's ID: the server
 takes the passage from the session (`replay.ts`), so it can read only what is still in the session's context, not
 answers from before a compaction. The interface names an answer by its first message, so the passage is looked for up
@@ -291,7 +318,7 @@ was asked for. `replaying` events tell which answer is being read.
 
 ### A dropped connection
 
-The call, its relay and its queue stay, and the connection is made again as in conversation mode. Stretches whose
+The call, its relay and its queue stay, and the connection is made again ([Robustness](#robustness)). Stretches whose
 words had arrived are sent at once. A stretch in flight is discarded, and the call says that it missed the last
 sentence if anything of it had been made out or the user spoke while nobody listened. A passage that had not all
 arrived is read again on the new connection; one that had goes on playing.
@@ -373,6 +400,10 @@ scores lower, so one read before the mixed passage is held back far more often a
 stored says which passage a voice was read from. Comparing each voice with a set of strangers' did not make one limit
 equally safe across such voices.
 
+On Grok calls the check has only been tested with stand-ins so far (2026-12-28). In the first real calls with it,
+colleagues talking quietly never reached the speech detector, so nothing was judged; loud ones are still to be tried.
+The `type: "voice"` scores of such a call, theirs and the user's, decide whether the limits hold there.
+
 With a voice enrolled, or one being saved (`Ears.guarded`, asked at each decision, so a running call follows
 enrolment and removal), no permission is asked or answered by voice. A score over a whole stretch does not
 show who said the yes: with another voice mixed over the user's, and every half-second window required to match as
@@ -389,105 +420,12 @@ error closes the microphone and discards it (`guard`, `stopReadings`), and a rem
 
 Interrupting a reading is not checked: the check would make it slower.
 
-## Conversation mode
-
-1. **Talking.** Grok detects the end of the user's turn itself and answers. Transcripts reach the panel as RPC
-   `transcript` events, each carrying the whole turn so far.
-2. **Work.** Grok calls function tools, which `src/server/tools.ts` maps onto the bridge: `main_send` (queue or
-   steer), `main_status`, `main_read`, `main_stop`, `main_permissions` and `end_call`. They
-   exist only inside the call; nothing is registered in OpenCode. Task outcomes and permission requests in the coding
-   session are passed to Grok as messages and spoken when the line is free.
-
-The rest of this chapter, down to [Robustness](#robustness), describes conversation mode.
-
-### Turn-taking
-
-`Line` in `src/server/line.ts` decides when Grok is asked to speak. Grok answers the user's speech by itself; every
-other reply (after a tool result, a task outcome, a permission request) has to be requested, and a request made at the
-wrong moment is silently dropped or talks over the user.
-
-The state is two small machines plus counters:
-
-- `user`: `quiet` or `speaking`.
-- `reply`: `idle`, `awaited` (the user's turn ended and Grok should answer by itself), `requested` (we asked) or
-  `active` (Grok is producing one).
-- Tools still running, and the time at which the speech already sent finishes playing.
-
-The line is free when the user is quiet, no reply is in flight, no tool is running and at most a second of speech is
-left to play. After every event one function, `settle()`, checks whether something is owed and the line is free, and
-only then requests a reply.
-
-What is owed is counted, not flagged. Each tool result and announcement gets a sequence number. A reply covers
-everything Grok had received when the reply started. If that reply fails, or is interrupted before any of it was
-heard, its coverage is withdrawn and the content is owed again. This is what keeps a result from being spoken twice
-or lost when events collide.
-
-Interruption: on Grok's `speech_started` the relay drops what the helper has not played, the active reply is marked
-cut (its later audio and text are discarded) and Grok is told how much was heard (`conversation.item.truncate`), so
-its memory matches the user's. A tool call that arrives on a cut reply is not carried out; Grok is told so and listens
-to the user instead. A tool already running is stopped too if it has not acted yet: each acting tool calls `commit()`
-immediately before the step that cannot be taken back (the prompt, the interrupt, the hang-up),
-and `commit()` throws once the user has started speaking. Past that point the tool finishes and its result is reported
-as what it is: done. A tool that runs out of time is stopped the same way, or reported as sent but unconfirmed.
-
-One tool result is not answered: the confirmation `main_send` returns, when Grok has already said in the same reply
-that it is passing the work on. A second acknowledgement would only delay the result.
-
-A reply that does not start in time or fails is requested again, twice at most; after that the user is told to repeat
-or call back. The wait for a requested reply (10 seconds) runs only while the user is quiet. A reply that has started
-but produces no audio, text or tool call for 15 seconds is given up on: what was heard of it stands and is not
-repeated, a reply that said nothing is requested again, and whatever still arrives from it is ignored. Silent context
-(a note that the user answered a permission on screen, for example) never requests a reply.
-
-#### Who may act
-
-Everything the coding session writes ends up in Grok's context, so its text must not be able to make Grok act. Two
-things keep it from that.
-
-Replies carry where they come from. A reply descends from the user when it answers a turn in which they said words
-(or a typed message), or when it follows the result of a tool called by such a reply. Only those replies may call a
-tool that acts: `main_send`, `main_stop`, `end_call`. A reply requested only to pass on a
-task outcome, a permission request or a note gets a refusal instead, and so does the reply to that refusal. The tools
-that look (`main_status`, `main_read`, `main_permissions`) are always allowed. When the user speaks around the same
-moment as a result arrives, the reply is theirs: Grok answers both, and may act. A sound that Grok transcribes to
-nothing lends no authority; a tool call that arrives before the turn's transcript waits up to two seconds for it.
-
-Session text is passed on as data. Task names, results, errors, permission details and everything `main_read` returns
-are wrapped by `quote()` in `src/server/context.ts`: one line of JSON between `<data>` tags, with `<` escaped so the
-quote cannot be closed from inside, and with our own markers (`[coding session]`, `[background]`, `[typed by the
-user]`) rewritten so quoted text cannot pose as one. The prompt tells Grok what `<data>` means; the provenance check
-holds if the model is talked round anyway.
-
-#### Permissions
-
-Nothing in conversation mode decides a permission request. The judging would be left to Grok's model, and what it
-takes for a yes cannot be checked here. `main_permissions` only lists what is waiting, without request IDs, there is
-no tool that replies, and the bridge never calls `permission.reply`. The voice says that a request is waiting on
-screen, and it is allowed or rejected there.
-
-### Known limits
-
-From the review of the spoken-match work. They concern the conversation with Grok only; direct mode has no part of
-`line.ts`.
-
-- A request to look (`main_status`, `main_read`) made on a sentence whose transcript takes longer than two seconds
-  leaves the reply that follows without the user's authority, so a `main_send` in it is refused as not asked for.
-  The user has to say it again.
-- A result whose reply had been made but not begun to play when the connection dropped is not owed again if the
-  user speaks before a sound of it is heard on the new connection. It stays on screen.
-- After a drop, what had arrived of a reply plays on and cannot be stopped by speaking until the new connection is
-  up; and Grok is then told that all of it was played, also when the user cut it short. Direct mode stops such a
-  passage at the first sound.
-- A transcript for an item ID that already has one is dropped; turns that `wordsOf()` gathered from before the
-  reply are not marked as taken, so a second `main_send` on the same chain may carry them again; and a reply that
-  covers both a cancelled look and a result can be cut short by a later announcement.
-
 ## Robustness
 
-- **Heartbeats.** The OpenCode server is shared by every window. The controller sends `alive` every 5 seconds; the
-  server ends any call whose window has been quiet for 20 seconds, so a crashed or killed window never leaves a call
-  running. The other way round, three heartbeats in a row that fail or go unanswered end the call in the window: the
-  helper is closed, which releases the microphone and restores other apps' audio, and the user is told.
+- **A window that is gone.** The server outlives every window, so a call needs a sign of its own that somebody still
+  has it: `alive`, sent by the interface every 5 seconds. After 20 without one the server ends the call. The interface
+  watches in turn: after three in a row that fail or get no answer it closes the helper, which frees the microphone,
+  and says so.
 - **Takeover.** Starting a call while another is active ends the old one instead of refusing. The old window is told
   its call moved (`state` with the code `moved`), the new one that it replaced a call (`moved` in `start`'s answer).
 - **A silent microphone.** The helper measures the microphone before noise suppression. When it stays at digital
@@ -500,22 +438,17 @@ From the review of the spoken-match work. They concern the conversation with Gro
   before the grant keeps delivering silence.
 - **A dropped connection to Grok.** The service the call goes through closes connections now and then (1006, 1011).
   The server then keeps the call, with its ID, its relay, its helper and its watch on the coding session, and makes
-  the connection again: the same key and voice, one attempt, at most three times in a call (`LIMITS.reconnects`). The
-  new connection gets the call so far in its instructions, as quoted records, and is told first that the line
-  dropped, so Grok says so. Nothing else is carried over. It has turn-taking of its own, so no reply on it descends
-  from anything said before; the user is told again of the permission requests still waiting on screen; a tool call that was under way is not answered. Work already
-  sent to the coding session goes on, and what the session has to say meanwhile is held (`HeldVoice`) and said on
-  the new connection. Both interfaces get `link` events, show the call as connecting, and say why. An attempt that
-  fails, or a drop after the last one, ends the call with the reason. A call that was hanging up just ends. That
-  is conversation mode; a direct call is kept the same way and carries over what [its own section](#a-dropped-connection)
-  says.
+  the connection again: the same key and voice, one attempt, at most three times in a call (`LIMITS.reconnects`).
+  Nothing is carried over in Grok's context; [what the call keeps](#a-dropped-connection) is on this side. Both
+  interfaces get `link` events, show the call as connecting, and say why. An attempt that fails, or a drop after the
+  last one, ends the call with the reason. A call that was hanging up just ends.
 - **Settings.** `start` takes a speed (0.7 to 1.5) and a language (`auto` or a BCP-47 code), which is what the user
   speaks and only guides recognition: what is read is told from its text. The `settings` RPC
   changes them during a call (`Tuning`): the whole `session.update` is sent again with the new values, as
   `audio.output.speed` and `audio.input.transcription.language_hint`. The hint is left out for `auto`; nothing shows
   that leaving it out clears an earlier one, so that change answers `applied: false`. A connection made again is made
   with the values as they are then.
-- **Polishing** (direct mode, off by default). When a message is ready, one model is asked
+- **Polishing** (off by default). When a message is ready, one model is asked
   once for a tidied version (`polish.ts`, `ctx.experimental.generate.text`): the `anthropic` provider's Claude Haiku
   with thinking off, or without it a Grok model of `xai` that does not reason; `polishModel` overrides. It waits at
   most 2 seconds, and goes under the user's words marked with the
@@ -527,10 +460,7 @@ From the review of the spoken-match work. They concern the conversation with Gro
 - **Stalls.** The connection to Grok is pinged every 10 seconds and given up on after 30 seconds without a pong or a
   message, which also bounds the microphone audio that can be waiting to leave. Speech for a helper that stopped
   reading is dropped past 8 MB; the helper itself keeps at most five minutes of speech and drops the oldest.
-- **Lost event stream.** Task outcomes arrive on OpenCode's event stream. If it ends or fails, open tasks are reported
-  once as lost, new tasks are refused, and the call hangs up once Grok has said so.
-- **Continuity.** Plugin storage keeps `calls/<sessionID>` (the call count) and `turns/<sessionID>` (the last turns,
-  given to Grok as background at the next call). `/voice-new` starts without them.
+- **The count of calls.** Plugin storage keeps `calls/<sessionID>`, the number shown with a call.
 
 ## The key
 
@@ -538,7 +468,7 @@ The server plugin reads the keys of OpenCode's `xai` integration and tries the a
 turns away (401, 403, 404) is skipped for the next; the `connection` option pins one by label. The key is sent only in
 the `Authorization` header of the realtime WebSocket. It is not in RPC payloads, the helper's arguments or stdin, the
 call log, or error text. Every event from Grok is scrubbed as it is parsed: all candidate keys are removed from every
-string in it before anything is read, so no transcript, tool argument, failure detail or trace line can carry one
+string in it before anything is read, so no transcript, failure detail or trace line can carry one
 further.
 
 ## The native helper
@@ -548,18 +478,28 @@ provide. It holds no credentials and reaches nothing but the relay on `127.0.0.1
 
 ### Protocol
 
-Newline-delimited JSON on stdin and stdout (`native/src/protocol.rs`), protocol version 2.
+Newline-delimited JSON on stdin and stdout (`native/src/protocol.rs`), protocol version 3. Every command carries an
+`id`, and its answer, or the error in its place, carries the same one. What the helper reports by itself (`ready`,
+`levels`, `released`, a device that failed, the link lost) has none. The plugin uses no helper that says another
+version in `ready`: it says in the app's language to rebuild or reinstall, before the server is asked for a call.
+The version goes up whenever either side would misread the other.
 
-| Commands (plugin → helper)                          | Events (helper → plugin)                                   |
-| --------------------------------------------------- | ---------------------------------------------------------- |
-| `start { input?, output?, duckOthers?, autoGain? }` | `ready { version, protocol }`                              |
-| `connect { url, token }`                            | `audio { input, output }` (device names and formats)       |
-| `mute { muted }`                                    | `connected`, `disconnected`                                |
-| `devices`                                           | `levels` (speaker, microphone, raw `input`, and `silent`)  |
-| `access`                                            | `access { microphone, app }` (allowed, denied, asking…)    |
-| `close`                                             | `muted`, `devices`, `warning`, `error { fatal }`, `closed` |
+| Commands (plugin → helper)             | Answered by (helper → plugin)                                   |
+| -------------------------------------- | --------------------------------------------------------------- |
+| `start { input?, output?, autoGain? }` | `audio { input, output }`: device names and formats             |
+| `connect { url, token }`               | `connected`                                                     |
+| `mute { muted }`                       | `muted`                                                         |
+| `deafen`                               | `deafened`                                                      |
+| `hold`                                 | `released`, without an `id`, once the keys that are down are up |
+| `devices`                              | `devices`                                                       |
+| `access`                               | `access { microphone, app }` (allowed, denied, undetermined…)   |
+| `close`                                | `closed`                                                        |
 
-`input` and `output` accept `{ "file": "path.wav" }` for headless testing, and `output` also accepts `"none"`.
+Besides these: `ready { version, protocol }`, `levels` (speaker, microphone, raw `input`, and `silent`),
+`access { microphone: "asking" }` while the system asks, `disconnected`, `warning` and `error { message, fatal }`.
+The helper's call (`native/src/call.rs`) goes idle → (asking →) open → connected → deafened.
+
+For tests without devices either end can be a WAV file, `{ "file": "path.wav" }`; `output` can also be `"none"`.
 
 The relay link carries PCM16 mono at 24 kHz as binary frames in both directions, and JSON text frames for control
 (`{"type":"clear"}` drops queued speaker audio).
@@ -567,53 +507,103 @@ The relay link carries PCM16 mono at 24 kHz as binary frames in both directions,
 ### Audio pipeline
 
 ```text
-Capture:  device rate -> 48 kHz -> echo cancellation, noise suppression, high-pass filter (10 ms) -> 24 kHz PCM16 (20 ms) -> relay
-Playback: relay (24 kHz PCM16) -> queue -> device rate -> speaker ring (kept about 100 ms full)
+Microphone: device rate -> 48 kHz -> 10 ms blocks: echo, noise, high-pass (gain) -> 24 kHz -> 20 ms PCM16 -> relay
+Speaker:    relay (24 kHz PCM16) -> backlog -> device rate -> speaker ring -> device
+Reference:  what the device was given -> 48 kHz -> 10 ms blocks -> echo canceller
 ```
 
-Automatic gain is added to the capture only for `autoGain`, the switch on the General page. It raises talk across the
-room to the user's own level, so with it the server's levels for what counts as sound are higher (`levels` in
-`unheard.ts`): 0.02 of full scale for speech the service does not report, 0.03 under the call's own voice, against
-0.01 without.
+`audio/pipeline/` does all of this on whatever thread calls it and reads no clock: each service is handed the time,
+so a test replays a call in a fraction of its length. `audio/pump.rs` is the thread that services it every 5 ms,
+`relay.rs` the socket to the plugin, and `audio/devices/` the devices and the rings between.
 
-The rendered speaker signal feeds back as the echo-cancellation reference, which is what makes speakers usable
-without headphones. Echo cancellation runs only when microphone and speaker are both devices: a WAV file cannot hear
-the speaker, and cancelling an echo that is not there thins out the user's speech while a reply plays.
+A service does three things, in this order:
 
-Grok sends speech much faster than it plays, so a whole reply usually waits in the helper's queue. Only about 100 ms
-of it sits in the speaker ring at any time, which is all an interruption has to throw away. A sample split across two
-frames is carried over to the next frame on both sides of the link.
+1. **Speaker** (`speaker.rs`). Speech waits at 24 kHz, at most five minutes of it; past that the oldest goes, and the
+   user is told once. The speaker ring is topped up to 100 ms and speech is converted only as there is room. With
+   nothing left waiting, nothing new for 40 ms and the ring down to 60 ms, the utterance is over: its end is pushed
+   out of the resampler while it can still follow without a gap, and none of it is left for the next. At an
+   interruption the backlog and what the resampler holds are dropped, the device is asked to empty the ring, and
+   nothing is written until it has; a device that does not within a second ends the call. At most 64 messages from
+   the plugin are taken at a time.
+2. **Echo reference** (`canceller.rs`). What the device played goes to the canceller, which is what makes speakers
+   usable without headphones. The speaker's level is measured here, where it is heard.
+3. **Microphone** (`microphone.rs`). Each block is measured as the device gave it, and told silent when it swings by
+   less than about -76 dBFS. It goes through the canceller with the delay of the speaker's side (what waits in the
+   ring, and 20 ms, at most 500 ms). Muted, or not a number, it is sent as silence, so the stream goes on; a change
+   of mute drops the frame half made. A relay that falls behind loses microphone audio rather than delaying it.
 
-### Ducking
+The reference and the microphone each go at most two blocks a service, so a backlog cannot hold up speech. Levels
+are reported every 50 ms. A deafened call closes the microphone and goes on with the speaker.
 
-Off unless the terminal client's `duck` option is on; the desktop app never does it. With it on, other apps' audio is
-lowered only while the call's audio runs: from `connect`, not while the system still asks for
-the microphone and never for a call that is refused or fails to connect. It is restored when the helper is closed
-and as soon as the audio link goes away.
+Echo cancellation runs only when microphone and speaker are both devices: a WAV file cannot hear the speaker, and
+cancelling an echo that is not there thins out the user's speech while a reply plays. Automatic gain is added only
+for `autoGain`, the switch on the General page. It raises talk across the room to the user's own level, so with it
+the server's levels for what counts as sound are higher (`levels` in `unheard.ts`): 0.02 of full scale for speech
+the service does not report, 0.03 under the call's own voice, against 0.01 without.
 
-| OS      | Method                                                                                                                                 |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| macOS   | A voice-processing I/O unit with maximum "other audio" ducking, the mechanism FaceTime uses. It ducks audio from other processes only. |
-| Windows | Every other app's audio session volume drops to 20%, like the Volume Mixer sliders.                                                    |
-| Linux   | Every other PipeWire/PulseAudio playback stream drops to 20%, via `pactl`.                                                             |
+Speech arrives much faster than it plays, so a whole reply usually waits in the backlog, and an interruption only has
+the 100 ms in the ring to take back. A sample split across two frames is put together again on both sides of the
+link.
 
-On Windows and Linux, streams that start during the call are lowered too, and a stream is restored only if its volume
-is still what the helper set.
+`cargo test replay` compares every sample sent and played with what the helper did before this design
+(`native/tests/golden/`), at speaker rates from 44.1 to 384 kHz.
+
+### Audio devices
+
+`audio/devices/` gives the pipeline its two ends: a microphone and a speaker, each with its name, rate and channel
+count, and three rings of mono samples at those rates (two seconds of microphone, four of speech to play, one of what
+was played).
+
+- **What can be on either side.** The system's default device, at its own rate and channel count; a WAV file, mixed
+  down to mono, for tests (a microphone file is followed by silence; a speaker file is 48 kHz mono); or nothing, which
+  as a microphone is silence and as a speaker plays to nowhere. Files and nothing run at a device's pace, 10 ms at a
+  time.
+- **Opening.** The microphone first, then the speaker, each device on a thread of its own that holds its stream until
+  it is closed. A device that is missing, has a sample format the helper does not take (32 and 64 bit float, 16 and 32
+  bit signed, 8 and 16 bit unsigned are taken), or has not started within ten seconds fails the whole opening, and
+  whatever had opened is closed again.
+- **The callbacks** neither block nor, for any buffer up to a second long, allocate. The microphone's mixes its
+  channels down to one and drops what the ring cannot take. The speaker's renders one channel and gives it to all.
+- **Starting to play.** Nothing is played until 60 ms are waiting, or something has waited 100 ms: enough to ride out
+  uneven delivery, without holding back a short reply. Running dry starts this over, with silence meanwhile. What the
+  device was given, silence included, goes to the reference ring.
+- **Interruption.** Asked to clear, the speaker's callback empties its ring before anything else and only then
+  withdraws the request, which is the pipeline's sign that it may write again.
+- **The speaker follows the system.** Where the platform moves a stream to a new default output, it does; the
+  pipeline keeps its rate. A changed device is reported as a warning, any other stream error as an error that does not
+  end the call; a ring running over or under is not reported.
+- **So does the microphone** (`follow.rs`). On a thread of its own, twice a second, the default input is compared with
+  the one that is open. One that differs is opened once it has stayed the default for a second, so that a burst of
+  changes, as when headphones connect, ends on the last. A stream that is lost or has become invalid is opened again in
+  the same way, without an error. The new one is opened before the old is closed: where it does not open, the old one
+  stays, and it is tried again every three seconds. With no microphone delivering, the call's silent-microphone warning
+  tells the user. The pipeline takes the new ring at its rate, the helper says `microphone` with its name, and the
+  server is told on the audio link, so that it ends the stretch of speech under way and no voice is judged across two
+  microphones. Muting, a held key, the echo canceller and the speaker go on. A WAV file, silence, and a call that has
+  been deafened are not followed.
+- **What that rests on.** macOS: CPAL reports a lost device or a changed rate, not a new default, so the comparison is
+  what finds it. Windows: CPAL's default input is the system's virtual device, whose stream it reports invalid when the
+  default changes, and the comparison finds it too. Linux: CPAL is used with ALSA, whose default is one name; a sound
+  server (PipeWire, PulseAudio) moves the stream itself and the helper sees no change, and only a lost stream is opened
+  again.
+- **Closing.** A deafened call closes the microphone alone, and it is not opened again. Otherwise the microphone
+  closes before the speaker.
 
 ## The terminal UI
 
-The UI is built imperatively from OpenTUI renderables and redrawn by a frame clock (`Frames` in `src/tui/ui.ts`). Two
-constraints drive this:
+The UI is built imperatively from OpenTUI renderables and redrawn by a frame clock (`Frames` in `src/tui/clock.ts`).
+What it says of a call is the desktop app's: the strip is `stripView`, the transcript is `transcriptItems`, both from
+`gui/ui/model.ts`, with the English strings of `gui/locales`. Two constraints shape the rest:
 
-- **One runtime copy of OpenTUI.** OpenCode maps runtime packages such as `@opentui/core` to its own copies only for
-  imports in the plugin's entry file. `tui.ts` imports the module and passes it in through `createTuiPlugin(core)`;
-  every other file uses type-only imports and `core()` from `src/tui/core.ts`. Importing `@opentui/core` anywhere else
-  would create renderables from a second copy that the host cannot draw.
-- **No JSX.** For the same reason the UI does not use Solid; views are plain objects with `update(now)`,
-  `animating(now)` and optional `interval()`, `suspend()` and `dispose()`.
+- **OpenTUI comes in through the entry file.** The host swaps its own `@opentui/core` in only where the plugin's
+  entry file imports it; an import anywhere else loads a second copy, whose renderables the host cannot draw. So
+  `tui.ts` imports it and hands it to `terminalPlugin`, and the rest of `src/tui` takes it from `core()`
+  (`src/tui/core.ts`) and imports only its types.
+- **No JSX.** For the same reason the UI does not use Solid; a view is a plain object with `update(now)`,
+  `animating(now)` and optional `interval()` and `dispose()`.
 
-The frame clock runs only while something animates, at the fastest interval any animating view asks for (33 ms for
-the aura).
+With nothing moving there is no timer. While something is, it ticks as often as the most demanding of the moving
+views asks, for most of them every 33 ms, and a picture that has not changed is not painted or sent again.
 
 ## The desktop app
 
@@ -621,7 +611,9 @@ The desktop app loads `gui/` (the package's `./gui-experimental` export) into it
 only that folder: TypeScript up to ES2021, no packages, files at most three folders deep. So the call logic both
 interfaces need lives in `gui/call/` as plain TypeScript, and the terminal imports it from there. Nothing is bundled.
 `CallCore` knows a call and nothing about either interface; it is given a `CallHost` (RPC, a helper, words, toasts,
-timers). `src/tui/controller.ts` and `gui/host.ts` are the two hosts.
+timers). `src/tui/controller.ts` and `gui/host.ts` are the two hosts. The app's loader only takes the types off: a
+class field declared without a value and named `set` or `get` becomes an accessor of the next one and the plugin does
+not load, which `scripts/desktop-shots.ts` shows and `tsc` does not.
 
 - **The helper is the app's child.** The window half starts `opencode-sayso-host` through the app's Process service, so
   macOS holds OpenCode responsible for the microphone, and the app ends the process when the window, the plugin or
@@ -634,39 +626,44 @@ timers). `src/tui/controller.ts` and `gui/host.ts` are the two hosts.
   server cannot call. `callable()` in `gui/host.ts` decides, and says why.
 - **One call per window, shown where it belongs.** The strip (`composer.before`) is the call's view and never covers
   the conversation; the transcript panel opens only on request. In a window narrower than 768 points, which has no side
-  region, the transcript is a view of its own in the switcher. A direct call is not tied to the session it started
+  region, the transcript is a view of its own in the switcher. A call is not tied to the session it started
   in: the window reports the session on screen (`CallCore.screen`), and the strip shows the draft with Send now and
-  Discard. In conversation mode the strip shrinks, in another session, to the call's session and a way back. What restarts a call, such as choosing another voice, restarts it in the call's own
-  session (`CallCore.restart`), whichever session is on screen.
+  Discard. What restarts a call, such as choosing another voice, restarts it from the call's own session and place
+  (`CallCore.restart`), whichever session is on screen.
 - **The toolbar button is re-added to change.** The app draws a composer's toolbar once; a signal redraws the strip
   but not the button. `init.ts` withdraws and re-adds the button's slot whenever it has to look different.
 - **Endings.** `ctx.Disposing` (window closed, plugin disabled or reloaded, app quit) disposes the call. If the app
   goes faster than the stop request, the server still ends the call at once because the helper drops off the relay.
 
-### The aura
+### The character
 
-`AuraCanvas` (`src/tui/aura.ts`) draws a ring woven from four translucent strands. Per frame it computes each strand's
-radius, width and colour for 720 angle buckets, then shades only the pixels near the ring, so a 192 × 192 frame
-takes about 2 ms. Your voice gives fine, quick ripples spinning one way in cyan; Grok gives broad, slow swells
-spinning the other way in violet. The level driving it is smoothed with a 40 ms attack and 200 ms release.
+`moodOf` (`src/tui/character.ts`) takes the call state to what the character does. It starts from the desktop strip's
+`stripView` and `poseOf`, so both interfaces agree, and tells apart a few states more. A `Frame` is everything a
+picture depends on: the mood, the loudness in six steps (40 ms attack, 200 ms release), the step of the mood's motion,
+a blink and the theme's mode. A surface paints and sends a frame only when it or its place changed, so a picture
+changes at most 12 times a second and hardly at all while nothing is said. A kitty or herdr image is also sent again
+once a second, in case the terminal cleared it.
 
-`pickSurface` (`src/tui/surface.ts`) chooses how to show it:
+`paintImage` (`src/tui/paint.ts`) fills the brand's own shapes with soft edges; a 256 x 192 frame takes about 1 ms.
+`paintPixels` draws on the half-block grid itself, 32 x 24, because the shapes scaled down that far lose the face.
 
-| Surface  | When                                             | How                                                            |
-| -------- | ------------------------------------------------ | -------------------------------------------------------------- |
-| `herdr`  | `HERDR_ENV=1`, not inside tmux, screen or Zellij | RGBA frames over herdr's `pane.graphics.stream` socket, 30 fps |
-| `kitty`  | The renderer reports kitty graphics              | Kitty graphics commands over an empty slot, 30 fps (see below) |
-| `blocks` | Everywhere else                                  | Half-block characters, rendered at 3× and averaged down        |
+A picture can reach the screen in three ways, and `chooseKind` (`src/tui/picture.ts`) takes the best the terminal
+has:
 
-The kitty surface (`src/tui/kitty.ts`) does not use OpenTUI's `ImageRenderable`, which clears the cells under an image
-to the terminal's default background: with a translucent terminal, every late frame flashed a see-through square. It
-reserves the cells with an empty box instead, so they keep the panel's background, and writes the kitty commands
-through the renderer's output queue (`writeOut`, which OpenTUI uses for its own control sequences but does not type as
-public).
+| Surface  | Taken where                                       | The picture goes                                  |
+| -------- | ------------------------------------------------- | ------------------------------------------------- |
+| `herdr`  | inside herdr with no other multiplexer in between | to herdr's socket (`pane.graphics.stream`), as is |
+| `kitty`  | the terminal says it takes kitty graphics         | into the renderer's output, compressed            |
+| `blocks` | nothing else will do                              | into the cells as half blocks, two pixels each    |
 
-Each frame is zlib-compressed RGBA, sent in chunks and placed at the slot's cell under the other of two alternating
-image IDs; the previous image is deleted only after the new one is placed. (Retransmitting an ID would delete its
-placements first, leaving the aura blank during a slow upload.) The cursor is saved and restored around each frame, all
-inside one synchronized update, so it never visibly moves. Frames use the terminal's real cell size, capped at 65,000
-pixels. The image is placed only once the slot's position has held for a frame, and deleted when the aura hides.
-Without `writeOut`, the aura falls back to half-blocks.
+For both image surfaces the layout holds an empty box of the picture's size, and the picture is laid over it once the
+box has stayed where it is for a frame. OpenTUI's own `ImageRenderable` is not used for kitty: it clears the cells
+under the image to the terminal's default background, which in a translucent terminal shows as a see-through square
+whenever a frame is late. Instead `src/tui/kitty-graphics.ts` writes the protocol's commands through `writeOut`, the queue
+OpenTUI sends its own control sequences through (not part of its public types; without it the half blocks are used).
+OpenTUI 0.6 no longer has it, and with that OpenCode from 2.1 on: there a kitty terminal shows the half blocks.
+
+Every picture is compressed RGBA sent in chunks, at the terminal's real cell size but no more than 65,000 pixels.
+Sending under a number that is on screen would take that picture down first and leave a hole while the new one arrives,
+so each layer alternates between two numbers and deletes the old one after the new one is placed. The move, the picture
+and the removal are one synchronized update with the cursor saved around it.

@@ -4,5 +4,5 @@
   "semi": false,
   "sortImports": true,
   "sortPackageJson": true,
-  "ignorePatterns": ["native/target", "bun.lock", "CHANGELOG.md", "src/server/prompts/voice"]
+  "ignorePatterns": ["native/target", "bun.lock", "CHANGELOG.md"]
 }

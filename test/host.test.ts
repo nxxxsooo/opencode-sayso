@@ -29,9 +29,11 @@ function desk(options: { status?: Record<string, unknown>; translate?: Desk["tra
     exit: (_exit: { code?: number; error?: string }) => {},
     /** What the helper does with a command; replaced to misbehave. */
     react(command: Record<string, unknown>) {
-      if (command.type === "access") child.say({ type: "access", microphone: "allowed", app: "OpenCode" })
-      if (command.type === "start") child.say({ type: "audio", input: { name: "Mic" }, output: { name: "Speakers" } })
-      if (command.type === "connect") child.say({ type: "connected" })
+      const { id } = command
+      if (command.type === "access") child.say({ type: "access", id, microphone: "allowed", app: "OpenCode" })
+      if (command.type === "start")
+        child.say({ type: "audio", id, input: { name: "Mic" }, output: { name: "Speakers" } })
+      if (command.type === "connect") child.say({ type: "connected", id })
       if (command.type === "close") child.end({ code: 0 })
     },
     say: (event: Record<string, unknown>) => child.output("stdout", JSON.stringify(event)),
@@ -57,7 +59,7 @@ function desk(options: { status?: Record<string, unknown>; translate?: Desk["tra
       spawned.push(program)
       child.running = true
       // The real helper announces itself as soon as it is up.
-      queueMicrotask(() => child.say({ type: "ready", protocol: 2 }))
+      queueMicrotask(() => child.say({ type: "ready", protocol: 3 }))
       return {
         write(text) {
           if (!child.running) return false
@@ -105,14 +107,14 @@ describe("a call from the desktop app", () => {
     await f.start()
     expect(f.core.state.phase).toBe("live")
     expect(f.spawned).toEqual([HELPER])
-    expect(f.requests.map((request) => request.method)).toEqual(["status", "start"])
+    expect(f.requests.map((request) => request.method)).toEqual(["status", "start", "screen"])
     expect(f.requests.every((request) => request.directory === "/project")).toBe(true)
-    expect(f.requests[1].input).toEqual({ sessionID: "main", voice: "claudia", fresh: undefined })
+    expect(f.requests[1].input).toEqual({ sessionID: "main", voice: "claudia" })
     // The microphone is the real one: nothing names a file. The token goes over stdin.
     expect(f.written).toEqual([
-      { type: "access" },
-      { type: "start" },
-      { type: "connect", url: STARTED.url, token: STARTED.token },
+      { type: "access", id: 1 },
+      { type: "start", id: 2 },
+      { type: "connect", id: 3, url: STARTED.url, token: STARTED.token },
     ])
     expect(f.core.state.devices).toEqual({ input: "Mic", output: "Speakers" })
   })
@@ -255,7 +257,8 @@ describe("what stops a call before it starts", () => {
   test("a microphone the system has turned off for the app", async () => {
     const f = desk()
     f.child.react = (command) => {
-      if (command.type === "access") f.child.say({ type: "access", microphone: "denied", app: "OpenCode" })
+      if (command.type === "access")
+        f.child.say({ type: "access", id: command.id, microphone: "denied", app: "OpenCode" })
       if (command.type === "close") f.child.end({ code: 0 })
     }
     expect(await failed(f)).toStartWith("Microphone access is turned off for OpenCode.")
@@ -281,7 +284,7 @@ describe("what ends a call from the desktop app", () => {
     await f.start()
     await f.core.dispose()
     expect(f.requests.at(-1)).toMatchObject({ method: "stop", input: { callID: "call" } })
-    expect(f.written.at(-1)).toEqual({ type: "close" })
+    expect(f.written.at(-1)).toMatchObject({ type: "close" })
     expect(f.child.running).toBe(false)
     expect(f.listening()).toBe(false)
     expect(f.clock.pending()).toBe(0)
@@ -337,47 +340,24 @@ describe("where a call can start", () => {
   const words = {
     text: english,
     serverName: (key: string) => (key === "wsl:Ubuntu" ? "Ubuntu" : key),
-    sessionTitle: (sessionID: string) => (sessionID === "main" ? "Fix the README" : undefined),
   }
-  const idle = { phase: "idle" as const, sessionID: undefined }
-
   test("a session on the app's own server", () => {
-    expect(callable({ id: "main", serverId: "local" }, idle, words)).toEqual({ ok: true })
+    expect(callable({ id: "main", serverId: "local" }, words)).toEqual({ ok: true })
   })
 
   test("not without a session", () => {
-    expect(callable(undefined, idle, words)).toEqual({ ok: false, reason: "Open a session to start a voice call." })
+    expect(callable(undefined, words)).toEqual({ ok: false, reason: "Open a session to start a voice call." })
   })
 
   test("not in a session on another server, and it says which and why", () => {
-    const answer = callable({ id: "far", serverId: "wsl:Ubuntu" }, idle, words)
+    const answer = callable({ id: "far", serverId: "wsl:Ubuntu" }, words)
     expect(answer.ok).toBe(false)
     expect(!answer.ok && answer.reason).toContain("because the microphone, the speaker and the audio link are here")
     expect(!answer.ok && answer.reason).toEndWith("This session runs on Ubuntu.")
   })
 
-  test("not while a call runs in another session, which it names", () => {
-    for (const phase of ["connecting", "live", "closing"] as const) {
-      expect(callable({ id: "other", serverId: "local" }, { phase, sessionID: "main" }, words)).toEqual({
-        ok: false,
-        reason: "A voice call is running in “Fix the README”. Go back to it or hang up first.",
-      })
-      expect(callable({ id: "main", serverId: "local" }, { phase, sessionID: "main" }, words)).toEqual({ ok: true })
-    }
-    expect(callable({ id: "other", serverId: "local" }, { phase: "live", sessionID: "gone" }, words)).toEqual({
-      ok: false,
-      reason: "A voice call is running in “another session”. Go back to it or hang up first.",
-    })
-  })
-
-  test("in any local session while a direct call runs, since it goes with the screen", () => {
-    const live = { phase: "live" as const, sessionID: "main", mode: "direct" as const }
-    expect(callable({ id: "other", serverId: "local" }, live, words)).toEqual({ ok: true })
-    expect(callable({ id: "far", serverId: "wsl:Ubuntu" }, live, words).ok).toBe(false)
-  })
-
-  test("again after a call in another session ended or failed", () => {
-    for (const phase of ["idle", "error"] as const)
-      expect(callable({ id: "other", serverId: "local" }, { phase, sessionID: "main" }, words)).toEqual({ ok: true })
+  test("in any local session while a call runs, since it goes with the screen", () => {
+    expect(callable({ id: "other", serverId: "local" }, words)).toEqual({ ok: true })
+    expect(callable({ id: "far", serverId: "wsl:Ubuntu" }, words).ok).toBe(false)
   })
 })

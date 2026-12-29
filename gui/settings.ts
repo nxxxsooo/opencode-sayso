@@ -2,7 +2,7 @@
  * What the user can set for calls, how it is kept, and what the settings popover shows of it,
  * as plain data.
  */
-import type { CallSettings, Fallback, Setup } from "./call/core"
+import type { CallSettings, Fallback, FollowUp, Setup } from "./call/core"
 
 export interface Settings {
   speed: number
@@ -49,6 +49,34 @@ export const engineStart = (settings: Pick<Settings, "engine">, setup: Setup | n
   engine: chosenEngine(settings, setup)?.id,
   expectLocal: !!setup?.local?.ready && firstEngine(settings, setup)?.kind === "local",
 })
+
+/**
+ * The app's follow-up behaviour, as far as it can be known: the composer shows it only while its
+ * session is working, so that at other times what was last seen stands.
+ */
+export const knownFollowUp = (shown: string | null | undefined, last: FollowUp): FollowUp =>
+  shown === "steer" || shown === "queue" ? shown : last
+
+/** How often the composer is looked at: no signal says when its delivery changes. */
+const FOLLOW_EVERY = 500
+
+/**
+ * Looks at the composer for as long as the window is there, with or without a call, so that a
+ * session that worked between two calls is seen. `look` is also for when the screen changes.
+ */
+export function watchFollowUp(
+  shown: () => string | null | undefined,
+  saved: { Get(): FollowUp; Set(value: FollowUp): void },
+  tell: (followUp: FollowUp) => void,
+  every: (run: () => void, ms: number) => () => void,
+) {
+  const look = () => {
+    const known = knownFollowUp(shown(), saved.Get())
+    if (known !== saved.Get()) saved.Set(known)
+    tell(known)
+  }
+  return { look, stop: every(look, FOLLOW_EVERY) }
+}
 
 export const SPEED = { min: 0.7, max: 1.5, step: 0.1 }
 

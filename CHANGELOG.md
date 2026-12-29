@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.3.0
+
+- **Removed: the `duck` option**, which turned other apps' sound down during a call in the terminal. On a Mac it also
+  turned a built-in microphone down until a call heard nothing. Take it out of your configuration: with it there, the
+  options are refused and no call starts.
+- **Removed: conversation mode**, the second way of calling, in which you talked with Grok's model and it passed work
+  on to the session. A call now always does what the default did: your words go to the session on screen as you said
+  them, and its answer is read back. With it go the options `mode`, `instructions` and `prompt`, the voice prompt,
+  `/voice-new` and the `new` key, and "Start the call over". Take those options out of your configuration: with one of
+  them there, the options are refused and no call starts.
+- The audio helper and the plugin have to be of the same version (protocol 3). With an older helper a call does not
+  start, and says to rebuild it or install Say So again. **In a checkout, run `bun run build:native` after pulling**,
+  and restart OpenCode.
+- The install is much smaller: about 7 MB to download and 24 MB on disk instead of 36 MB and 160 MB (macOS arm64).
+  The speech networks run as before, on the three files of `onnxruntime-web` that they use, now brought with the
+  plugin.
+- The call log says how long the audio helper took to start (`linked`, `first-audio`).
+- The microphone follows the system: choose another input on your computer during a call and the call goes over to it
+  about a second later.
+- A voice recorded in Chinese is tried with a Chinese sentence, whatever language the app is in.
+- Fixed: in the desktop app, what you say follows **Follow-up behaviour** under Settings > General, as what you type
+  does. It steered the work under way even with the setting on Queue. A queued message shows as queued until the
+  session takes it up, and its answer is read then. The app shows a plugin the setting only while a session on screen
+  is working, so a change counts from the next time one is.
+- The play button reads tables too, row by row. It left them out, so that a heading was read with nothing after it.
+- The terminal has Say So's own look: the speech bubble character takes the place of the glowing ring and shows what
+  the call is doing, as an image in herdr and in half-block characters elsewhere, in light and dark themes. Its eyes stand in the call
+  strip and the footer, and quotation marks around the panel's name and around what you are saying.
+- The terminal interface is written anew. The strip and the transcript say what the desktop app's say, in Say So's
+  own colours rather than the theme's. The level beside "you" is the character's five bars, in characters every
+  terminal font has.
+- The transcript panel no longer opens with each call: `/voice-panel` opens it, or set `panel` to `true`. While
+  neither it nor the sidebar is on screen, a small character stands in the call strip.
+- New words no longer flip or shimmer into place: what has just arrived stands out for a moment instead.
+- A failed call keeps the character in the transcript panel and the sidebar.
+- The picture is sent to the terminal only when it changes.
+- Fixed: on Grok, an answer with quotation marks near its start was not read aloud. Grok gives its words back without
+  the marks, and they were taken for somebody else's.
+- Fixed: a permission request left to the screen is not asked again by voice, and a short answer meant for the session
+  is not taken as the answer to it.
+- Fixed: a call you hung up while it finished a reading could be given more to read, and did not end.
+- Fixed: going from a meeting to a call looked at the session on screen instead of the meeting's.
+- Fixed: the call strip went on showing work after its message was cancelled or stopped.
+- Fixed: a permission request still open when a call falls back from Grok to the local voice is asked again.
+- Fixed: hanging up while a call is connecting, reconnecting or failing ends it for good.
+- The audio helper and most of the plugin are written anew. What a call sends and plays is the same.
+
 ## 0.2.0
 
 - **Sit in on a meeting** (`/listen` in the desktop app on a Mac, with [Hex](https://github.com/anomalyco/hex) and its
@@ -73,8 +120,3 @@ The first release of Say So: voice calls with your OpenCode session, in the desk
 ### Terminal
 
 - `/voice` and its commands, keyboard shortcuts, a transcript panel and an animated voice aura.
-
-### Credits
-
-Say So began from [opencode-gpt-live](https://github.com/malhashemi/opencode-gpt-live) 0.3.0 by M. Adel Alhashemi
-(MIT).

@@ -44,7 +44,15 @@ try {
   if (!version.includes(root.version)) throw new Error(`the helper is ${version}, the plugin ${root.version}`)
   const load = `const plugin = (await import("./index.ts")).default; console.log(plugin.id)`
   const id = (await Bun.$`bun -e ${load}`.cwd(installed).env(env).text()).trim()
-  console.log(`installed ${root.name}@${root.version}: plugin ${id} loads, helper ${version} runs`)
+  // The network that comes with the plugin, on the runtime that comes with it.
+  const judge = `const { silero } = await import("./src/server/detector"); const one = await silero(); console.log(await one.judge(new Uint8Array(1536))); one.close()`
+  const silence = Number((await Bun.$`bun -e ${judge}`.cwd(installed).env(env).text()).trim())
+  if (!(silence >= 0 && silence < 0.5)) throw new Error(`the speech detector says ${silence} of silence`)
+  if (await Bun.file(path.join(project, "node_modules", "onnxruntime-web", "package.json")).exists())
+    throw new Error("the whole of onnxruntime-web was installed")
+  console.log(
+    `installed ${root.name}@${root.version}: plugin ${id} loads, its speech detector runs, helper ${version} runs`,
+  )
 } finally {
   await rm(project, { recursive: true, force: true })
 }

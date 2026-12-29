@@ -1,6 +1,6 @@
 # Started by hand with an existing tag. It builds the audio helper for every platform and lays
-# the npm packages out; only with `publish` ticked does it put them on npm, helpers first. What
-# is on npm in that version already is left alone, so a run that failed part-way can be repeated.
+# the npm packages out; only with `publish` ticked does it put them on npm. What npm already has
+# in that version is passed over, so a run that stopped half-way can be started again.
 #
 # Where GitHub has no Mac to give, the packages can be laid out on a maintainer's Mac instead: attach
 # them as packages.tgz to the tag's draft release and start this with the file's SHA-256.
@@ -31,6 +31,7 @@ jobs:
       ref: ${{ inputs.tag }}
 
   package:
+    name: Lay out the packages
     needs: helper
     runs-on: macos-15
     steps:
@@ -40,25 +41,17 @@ jobs:
       - name: The tag is the version
         env:
           TAG: ${{ inputs.tag }}
-        run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+        run: test "$TAG" = "v$(jq -r .version package.json)"
       - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: |
+          bun install --frozen-lockfile
+          bun run check
       - uses: actions/download-artifact@v8
         with:
           pattern: helper-*
           path: dist
           merge-multiple: true
-      - name: Lay the packages out
-        run: |
-          for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64; do
-            ext=""
-            if [[ "$target" == win32-* ]]; then ext=".exe"; fi
-            bun scripts/package.ts helper "$target" "dist/opencode-sayso-host-$target$ext"
-          done
-          bun scripts/package.ts plugin
-          # An archive keeps the helpers executable; an artifact alone would not.
-          tar -czf packages.tgz npm
+      - run: bun scripts/package.ts all dist
       - uses: actions/upload-artifact@v7
         with:
           name: packages
@@ -66,13 +59,14 @@ jobs:
           if-no-files-found: error
 
   prepared:
+    name: Take the prepared packages
     if: inputs.packages
     runs-on: ubuntu-latest
     permissions:
       # A draft release can be read only by who may write it.
       contents: write
     steps:
-      - name: Take the packages from the draft release
+      - name: Download from the draft release and verify
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -81,9 +75,9 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern packages.tgz
           echo "$SHA256  packages.tgz" | sha256sum --check --strict
           tar -xzf packages.tgz
-          for manifest in npm/*/package.json; do
-            test "$TAG" = "v$(node -p "require('./$manifest').version")"
-          done
+          while read -r name; do
+            test "$TAG" = "v$(jq -r .version "npm/$name/package.json")"
+          done < npm/order
       - uses: actions/upload-artifact@v7
         with:
           name: packages
@@ -91,8 +85,10 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: ${{ !cancelled() && inputs.publish && (needs.package.result == 'success' || needs.prepared.result == 'success') }}
+    name: Publish to npm
     needs: [package, prepared]
+    # One of the two is skipped, which would skip this too without a status check of its own.
+    if: ${{ !cancelled() && inputs.publish && (needs.package.result == 'success' || needs.prepared.result == 'success') }}
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -100,31 +96,26 @@ jobs:
       # npm trusted publishing (OIDC, no tokens) and provenance.
       id-token: write
     steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+          # What is published is built from nothing kept from another run.
           package-manager-cache: false
-      # Trusted publishing needs npm 11.5.1 or newer.
+      # The npm that comes with Node may be too old to publish without a token (11.5.1 is the first).
       - run: npm install -g npm@latest
-      - uses: actions/download-artifact@v8
-        with:
-          name: packages
-      - name: Publish, the plugin last
+      - name: Publish in the order they were laid out
         run: |
           tar -xzf packages.tgz
-          publish() {
-            name=$(node -p "require('./$1/package.json').name")
-            version=$(node -p "require('./$1/package.json').version")
-            if npm view "$name@$version" version >/dev/null 2>&1; then
-              echo "$name@$version is already published"
+          while read -r name; do
+            release="$name@$(jq -r .version "npm/$name/package.json")"
+            if npm view "$release" version >/dev/null 2>&1; then
+              echo "$release is already published"
             else
               # "./" matters: without it npm reads "npm/<name>" as a GitHub repository.
-              npm publish "./$1" --provenance --access public
+              npm publish "./npm/$name" --provenance --access public </dev/null
             fi
-          }
-          plugin=$(grep -l '"optionalDependencies"' npm/*/package.json | xargs dirname)
-          for directory in npm/*; do
-            if [ "$directory" != "$plugin" ]; then publish "$directory"; fi
-          done
-          publish "$plugin"
+          done < npm/order

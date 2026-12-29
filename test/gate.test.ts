@@ -65,6 +65,19 @@ describe("what Grok is sent of the microphone", () => {
     expect(longest()).toBeLessThanOrEqual(GATE.piece)
   })
 
+  test("ends a stretch where the microphone changes, and takes nothing from before it", () => {
+    const { call, hear, sent, commits } = gate()
+    hear(sound(500, 0))
+    hear(sound(600, 0.3))
+    call.switched!()
+    expect(commits()).toBe(1)
+    const before = sent().length
+    hear(sound(100, 0))
+    hear(sound(600, 0.1))
+    // What goes first is the pre-roll of the new one: the 100 ms it has had.
+    expect(sent().subarray(before).indexOf(sound(100, 0.1))).toBe(100 * BYTES_PER_MS)
+  })
+
   test("begins before the first syllable, and has all of the speech", () => {
     const { hear, sent, events } = gate()
     hear(sound(2_000, 0))

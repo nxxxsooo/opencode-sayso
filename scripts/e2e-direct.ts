@@ -1,5 +1,5 @@
 /**
- * End-to-end check of direct mode: the user's words go to the session on screen as they were
+ * End-to-end check of a call: the user's words go to the session on screen as they were
  * said, and the session's answer is read back, against a real OpenCode server and a real
  * coding model.
  *
@@ -8,7 +8,7 @@
  *
  * It starts its own OpenCode server on a free port, with a scratch configuration, state and
  * data directory, and two throwaway projects. Without `--live`, Grok is a stand-in inside this
- * process that speaks the realtime protocol: the whole of direct mode runs, with the real
+ * process that speaks the realtime protocol: the whole of a call runs, with the real
  * coding model answering, and no Grok quota is used. The stand-in run covers the message and
  * the passage, a typed message, a session in another directory, a withdrawn sentence, no
  * session on screen, a permission request that only the screen can decide, and hanging up by voice.
@@ -502,6 +502,12 @@ async function answered(sessionID: string, said: string, seconds = 90) {
   )
 }
 const sent = (text: string) => drafts("sent").findLast((event) => event.data.text === text)
+/** The messages that went into a session's queue, by the names the server gave them. */
+const queuedOn = (sessionID: string) =>
+  seen
+    .filter((event) => event.type === "session.inbox.enqueued" && event.data.sessionID === sessionID)
+    .filter((event) => (event.data.item as { delivery?: string }).delivery === "queue")
+    .map((event) => String(event.data.inboxID))
 
 // The stand-in
 
@@ -591,7 +597,6 @@ async function standIn() {
     { action: "edit", resource: "*", effect: "ask" },
   ])
   const call = await voice.start({ sessionID: main }, { location })
-  check(call.mode === "direct", "the call is in direct mode by default", call.mode)
   const update = grok!.received[0].session as { tools: unknown[]; turn_detection: Record<string, unknown> }
   check(update.tools.length === 0, "Grok is given no tools")
   console.log(`  turn detection ${JSON.stringify(update.turn_detection)}`)
@@ -735,6 +740,26 @@ async function standIn() {
     await answered(main, parked)
     await Bun.sleep(1_500)
 
+    console.log("\n== follow-up behaviour set to queue, on an idle session ==")
+    await voice.screen({ callID: call.callID, sessionID: main, followUp: "queue" }, { location })
+    await Bun.sleep(300)
+    const idle = "用一句话告诉我一天有几个小时。"
+    const readBefore = read().length
+    says(idle)
+    const went = await eventually("the message", () => sent(idle), 15)
+    check(queuedOn(main).length === 1, "it was sent to be queued")
+    const taken = await eventually(
+      "the session to take it up",
+      () => seen.find((event) => event.type === "session.inbox.delivered" && event.data.inboxID === queuedOn(main)[0]),
+      5,
+    )
+    check(taken.at - went.at < 1_000, "an idle session takes it up at once", `${taken.at - went.at} ms after it went`)
+    await answered(main, idle)
+    await eventually("its answer to be read", () => read().length > readBefore, 20)
+    check(true, "and its answer is read")
+    await voice.screen({ callID: call.callID, sessionID: main, followUp: "steer" }, { location })
+    await Bun.sleep(1_500)
+
     console.log("\n== a permission request, left to the screen with Grok ==")
     await voice.screen({ callID: call.callID, sessionID: asking }, { location })
     // What is said next began after the switch, by more than the microphone's time is kept to.
@@ -756,6 +781,21 @@ async function standIn() {
     check(!sent("允许一次。"), "a bare answer is not sent to the session")
     const replied = () => seen.some((event) => event.type === "permission.replied" && event.data.sessionID === asking)
     check(!replied(), "nothing said allowed it")
+
+    console.log("\n== a message queued behind the work that waits for that permission ==")
+    await voice.screen({ callID: call.callID, sessionID: asking, followUp: "queue" }, { location })
+    await Bun.sleep(300)
+    const behind = "然后用一句话告诉我一个星期有几天。"
+    says(behind)
+    await eventually("the message", () => sent(behind), 15)
+    await Bun.sleep(1_000)
+    const waiting = queuedOn(asking)[0]
+    const takenUp = () =>
+      seen.find((event) => event.type === "session.inbox.delivered" && event.data.inboxID === waiting)
+    const statuses = () => seen.filter((event) => event.type === "task" && event.data.text === behind)
+    check(waiting !== undefined && !takenUp(), "it waits in the session's queue")
+    check(statuses().at(-1)?.data.status === "queued", "and is shown as queued")
+    const readQueued = read().length
     const request = seen.find((event) => event.type === "permission.asked" && event.data.sessionID === asking)!
     await client.permission.reply({ sessionID: asking, requestID: String(request.data.id), decision: "once" })
     await eventually(
@@ -765,6 +805,22 @@ async function standIn() {
     )
       .then(() => check(true, "the session went on and wrote the file"))
       .catch(() => check(false, "the session went on and wrote the file"))
+    await eventually("the queued message's turn", takenUp, 60)
+    const turn = await answered(asking, behind)
+    const meant = turn.user.metadata?.saySo as { call?: { joined?: boolean } } | undefined
+    check(meant?.call?.joined === false, "it says it joined nothing")
+    await eventually("it to be done", () => statuses().at(-1)?.data.status === "done" || undefined, 15)
+    const marked = spokenPassage(turn.answer)
+    await eventually(
+      "its answer to be read",
+      () =>
+        read()
+          .slice(readQueued)
+          .find((event) => !marked || String(event.data.text).includes(marked)),
+      30,
+    )
+    check(true, "its answer is read once its turn has come")
+    await Bun.sleep(1_500)
 
     console.log("\n== hanging up ==")
     says("挂断。")
@@ -1162,7 +1218,7 @@ async function live() {
   await helper.start({ input: { file: input }, output: { file: output } })
   const zero = Date.now()
   await helper.connect(call.url, call.token)
-  console.log(`call    ${call.callID}, voice ${call.voice}, mode ${call.mode}, connected in ${Date.now() - opened} ms`)
+  console.log(`call    ${call.callID}, voice ${call.voice}, connected in ${Date.now() - opened} ms`)
   for (const notice of call.notices ?? []) console.log(`  notice: ${notice}`)
   const heartbeat = setInterval(
     () => void voice.alive({ callID: call.callID }, { location }).catch(() => undefined),

@@ -1,5 +1,5 @@
 /**
- * A call in direct mode: the audio link to the helper, the connection to Grok that listens
+ * A call: the audio link to the helper, the connection to Grok that listens
  * and reads aloud, and `Direct` between them and the sessions. The connection can drop and be
  * made again a limited number of times; the call, its audio link and what is waiting to be
  * said stay. What is spoken into the microphone meanwhile is not taken down, and the user is
@@ -8,11 +8,12 @@
 import type { Plugin } from "@opencode/plugin"
 import type { z } from "zod"
 
-import type { SaySo, NewPage } from "../shared/rpc"
+import type { SaySo, FollowUp, NewPage } from "../shared/rpc"
+import { systemClock } from "./clock"
 import { Direct, type Screen } from "./direct"
 import { LIMITS } from "./limits"
-import { systemClock } from "./line"
 import type { CallLog } from "./log"
+import { defined } from "./payload"
 import type { Polisher } from "./polish"
 import { ConnectError } from "./realtime"
 import type { GrokEvent, Upstream } from "./realtime"
@@ -22,7 +23,7 @@ import { Unheard, isLoud } from "./unheard"
 import { Wire, type Speaker } from "./wire"
 
 /**
- * All Grok is told in direct mode. Its model cannot be switched off, so it is told to keep
+ * All Grok is told. Its model cannot be switched off, so it is told to keep
  * out; whatever it starts to say regardless is stopped and never played.
  */
 export const DIRECT_INSTRUCTIONS =
@@ -53,7 +54,7 @@ export interface DirectCall {
   hangUp(reason?: string, code?: string): boolean
   /** It was hung up and is only finishing a reading. */
   readonly winding: boolean
-  screen(screen: Screen): void
+  screen(screen: Screen & { followUp?: FollowUp }): void
   act(action: "send" | "discard" | "keep", id: string): boolean | void
   keyed(open: boolean, tap?: boolean, stops?: boolean): void
   muted(muted: boolean): void
@@ -71,11 +72,6 @@ export interface DirectCall {
   move(up: Upstream, superseded: AbortSignal, taken: () => void): Promise<boolean>
   /** Makes the connection again where a move that was taken back left the call with none. */
   restore(): void
-}
-
-/** RPC payloads must be JSON: drop keys whose value is undefined. */
-function defined<T extends Record<string, unknown>>(value: T): T {
-  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T
 }
 
 export function openDirect(input: {
@@ -115,6 +111,10 @@ export function openDirect(input: {
   let missedUntold = false
   /** The audio helper is connected. */
   let helper = false
+  /** How long the helper took to start, for the log: to its link, then to the first of the microphone. */
+  const opened = Date.now()
+  let linked: number | undefined
+  let hearing = false
   // Grok places speech by its position in the microphone audio this connection was sent. The
   // last of that audio is kept, to be sent again when Grok throws speech away.
   let microphone = new Tape(Date.now, input.level)
@@ -133,6 +133,8 @@ export function openDirect(input: {
   let heardAt = 0
   /** How often the call has gone over to another engine. */
   let moves = 0
+  /** The voice the call has, or last had, is the local one. */
+  let local = !!input.first.local
   /** A move was taken back after the old connection had been closed. */
   let stranded = false
   /** Hung up, with a passage still to be heard. */
@@ -193,6 +195,10 @@ export function openDirect(input: {
   }
   const relay = startRelay({
     audio: (pcm) => {
+      if (!hearing) {
+        hearing = true
+        log?.write({ type: "first-audio", milliseconds: Date.now() - (linked ?? opened) })
+      }
       // The microphone is closed; what was still on its way is nobody's.
       if (winding) return
       // Nobody is listening while the connection is being made again.
@@ -213,9 +219,15 @@ export function openDirect(input: {
       grok.audio(pcm, speaker.playEnd + OWN_TAIL > now)
       wire?.tick()
     },
+    microphone: () => {
+      log?.write({ type: "microphone" })
+      grok?.switched?.()
+    },
     closed: (reason, code) => end(reason, true, code),
     dropped: () => notify("Some speech was dropped because the audio helper fell behind"),
     open: () => {
+      linked = Date.now()
+      log?.write({ type: "linked", milliseconds: linked - opened })
       helper = true
       if (wire) direct.attach(wire)
     },
@@ -225,7 +237,7 @@ export function openDirect(input: {
     {
       draft: (draft) => emit("draft", { callID, ...draft }),
       task: (taskID, text, status, detail) => emit("task", defined({ callID, taskID, text, status, detail })),
-      activity: (busy, label) => emit("activity", defined({ callID, scope: "main" as const, busy, label })),
+      activity: (busy, label) => emit("activity", defined({ callID, busy, label })),
       read: (text, final) => emit("transcript", { callID, role: "assistant", text, final }),
       control: (action) => emit("control", { callID, action }),
       replaying: (messageID) => emit("replaying", defined({ callID, messageID })),
@@ -247,8 +259,9 @@ export function openDirect(input: {
     get winding() {
       return !!winding
     },
-    screen: (screen) => {
-      log?.write({ type: "screen", ...screen })
+    screen: ({ followUp, ...screen }) => {
+      log?.write({ type: "screen", ...screen, followUp })
+      if (followUp) direct.follow(followUp)
       direct.screen(screen)
     },
     act: (action, id) => direct.act(action, id),
@@ -265,7 +278,7 @@ export function openDirect(input: {
     stopReading: () => direct.stopReading(),
     // Grok's own connection cannot speak in a voice of this computer.
     preview: (voice, text, readID) => {
-      if (!wire || !grok?.local) return false
+      if (winding || !wire || !grok?.local) return false
       direct.preview(voice, text, readID)
       return true
     },
@@ -322,6 +335,7 @@ export function openDirect(input: {
         const missed = connect(up, true)
         // It may have closed already, and then it is being made again.
         if ((grok as Upstream | undefined) !== up) return true
+        local = !!up.local
         direct.reask()
         const took = { engine: up.local ? ("local" as const) : ("cloud" as const), switched: false, voice: up.voice }
         emit("link", { callID, state: "restored", ...took, ...(missed ? { missed: true } : {}) })
@@ -461,6 +475,9 @@ export function openDirect(input: {
     missedUntold = connect(up, true) || missedUntold
     // It may have closed again already, and the next attempt be under way.
     if (grok !== up) return
+    // The local voice asks what Grok could only say is waiting on screen.
+    if (up.local && !local) direct.reask()
+    local = !!up.local
     const took = up.local ? { engine: "local" as const, switched: true, voice: up.voice } : {}
     emit("link", { callID, state: "restored", ...took, ...(missedUntold ? { missed: true } : {}) })
     missedUntold = false

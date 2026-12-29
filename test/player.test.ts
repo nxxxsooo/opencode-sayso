@@ -111,18 +111,15 @@ describe("trying a voice", () => {
 })
 
 describe("playing an answer with no call on", () => {
-  test("lowers no other audio, which would open the microphone", async () => {
+  test("asks for no microphone", async () => {
     const h = harness()
-    h.host.audio = { duck: true }
+    h.host.audio = { output: "none" }
     const given: unknown[] = []
     h.helper.start = async (options) => void given.push(options)
     await h.toggle("a")
     h.player.stop()
     await h.player.preview("mia", "你好。", LOCATION)
-    expect(given).toMatchObject([
-      { input: "none", duck: false },
-      { input: "none", duck: false },
-    ])
+    expect(given).toMatchObject([{ input: "none" }, { input: "none" }])
   })
 
   test("takes a helper for the speakers alone, and lets it go when the reading is over", async () => {
@@ -264,11 +261,10 @@ describe("the engine an answer is played with", () => {
 /** A direct call that was hung up and is reading its passage out. */
 async function hungUp() {
   const h = trying()
-  h.host.rpc.start = async () => ({ ...STARTED, mode: "direct" })
   await h.live()
   h.host.rpc.stop = async () => ({ stopped: false, reading: true })
   await h.core.hangUp()
-  expect(h.core.state.hungUp).toBe(true)
+  expect(h.core.state.phase).toBe("reading")
   h.host.rpc.stop = async () => ({ stopped: true })
   h.calls.length = 0
   return h
@@ -289,5 +285,22 @@ describe("during a reading that outlasts a hang-up", () => {
     expect(h.core.active).toBe(false)
     expect(h.calls).toContain("rpc.preview mia")
     expect(h.player.previewing?.voice).toBe("mia")
+  })
+})
+
+describe("speakers that do not open", () => {
+  test("the reading the server is still looking for is withdrawn by its name", async () => {
+    const h = harness()
+    const found = deferred<ReadAnswer>()
+    h.server.read = () => found.promise
+    h.helper.start = async () => {
+      throw new Error("no speaker")
+    }
+    await h.toggle("a")
+    expect(h.calls.filter((call) => call.startsWith("rpc."))).toEqual(["rpc.read a /project", "rpc.unread - /project"])
+    found.resolve({ started: false })
+    await settle()
+    expect(h.complaints).toEqual(["no speaker"])
+    expect(h.player.playing).toBeUndefined()
   })
 })

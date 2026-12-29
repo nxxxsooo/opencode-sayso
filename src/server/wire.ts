@@ -13,7 +13,7 @@
  * rest is not said. When the connection drops, what had arrived goes on playing and a text
  * that had not all arrived is reported lost, for whoever asked to say again on the next one.
  */
-import { systemClock, type Clock } from "./line"
+import { systemClock, type Clock } from "./clock"
 import { SAMPLE_RATE, type GrokEvent } from "./realtime"
 import { Rewind } from "./rewind"
 import type { Hearing, Mouth, Spoken } from "./speech"
@@ -72,7 +72,8 @@ export const WIRE = {
 const BYTES_PER_MS = (SAMPLE_RATE * 2) / 1000
 const UNWANTED_KEPT = 32
 
-const squash = (text: string) => text.replace(/\s+/g, "")
+/** What is left to compare: Grok gives its words back without some of the marks, quotation marks above all. */
+const squash = (text: string) => text.replace(/[\s\p{P}]+/gu, "")
 
 /** Whether `soFar` is how `text` begins. */
 function startsAs(text: string, soFar: string) {
@@ -367,9 +368,10 @@ export class Wire implements Mouth {
     if (saying?.id === id) {
       saying.soFar += text
       this.alive(saying)
-      if (saying.ours) return
+      if (saying.ours || !squash(saying.soFar)) return
       if (!startsAs(saying.text, saying.soFar)) {
         // Somebody else's words: not a sound of it is played, and the text's own response is still to come.
+        this.io.log?.({ type: "other-words", id, text: saying.soFar })
         this.refuse(id)
         saying.id = undefined
         saying.held = []

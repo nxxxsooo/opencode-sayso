@@ -1,51 +1,54 @@
 name: CI
 
 on:
-  pull_request:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
+# A newer commit on a branch makes the run before it pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   plugin:
     name: Plugin (format, lint, types, tests)
+    # The tests of the speech detector use the voice macOS comes with.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: |
+          bun install --frozen-lockfile
+          bun run check
 
   native:
     name: Helper lint (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # Each system compiles its own code for audio and for turning other apps down.
+        # Audio and the keys that are down have code of their own on each system.
         os: [macos-15, ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: native
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-      - name: Install ALSA headers
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config cmake
-      - run: cargo fmt --manifest-path native/Cargo.toml --check
-      - run: cargo clippy --manifest-path native/Cargo.toml --all-targets --locked -- -D warnings
-      # One at a time: they play and record in real time, and would slow each other down.
-      - run: cargo test --manifest-path native/Cargo.toml --locked -- --test-threads=1
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      # They play and record in real time, and side by side would slow each other down.
+      - name: Test
+        run: cargo test --locked -- --test-threads=1
 
   helper:
     name: Helper build

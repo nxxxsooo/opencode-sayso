@@ -3,7 +3,14 @@
  * With none, the engine a call would be on reads it: the audio helper opens the speakers only, and is
  * gone when the reading is.
  */
-import { describeError, type CallCore, type CallHost, type Location, type ReadAnswer, type ReadingEvent } from "./core"
+import {
+  describeHelperError,
+  type CallCore,
+  type CallHost,
+  type Location,
+  type ReadAnswer,
+  type ReadingEvent,
+} from "./core"
 import type { HelperLink } from "./helper"
 
 /** Told apart across windows too. The interface's runtime has no `crypto`. */
@@ -117,7 +124,7 @@ export class Player {
 
   /** A call that was hung up is only finishing a reading: whatever is asked for now ends it. */
   private async endReading() {
-    if (this.core.active && this.core.state.hungUp) await this.core.stop()
+    if (this.core.state.phase === "reading") await this.core.stop()
   }
 
   /** Has a helper play what the server makes of `ask`, with no call on. */
@@ -131,11 +138,10 @@ export class Player {
       await this.prepare(location)
       if (!wanted()) return
       const helper = this.host.helper({
-        onExit: (code, stderr) => {
+        ended: (code, detail) => {
           if (this.helper !== helper) return
           this.helper = undefined
           this.stop()
-          const detail = stderr.trim().split("\n").pop() || `exit code ${code}`
           if (code !== 0) this.complain(this.host.text("helperStopped", { detail }))
         },
       })
@@ -143,7 +149,7 @@ export class Player {
       const audio = this.host.audio ?? {}
       const [, answer] = await Promise.all([
         // Lowering other audio opens the microphone, which a reading has no use for.
-        helper.start({ input: "none", output: audio.output, duck: false }),
+        helper.start({ input: "none", output: audio.output }),
         ask(),
       ])
       // Stopped while the server was being asked, which the stop told it.
@@ -157,7 +163,7 @@ export class Player {
     } catch (error) {
       if (!wanted()) return
       this.stop()
-      this.complain(describeError(error))
+      this.complain(describeHelperError(this.host.text, error))
     }
   }
 
@@ -165,7 +171,7 @@ export class Player {
   stopReading(readID?: string) {
     if (!this.core.active) return this.stop()
     // Hung up, the reading is all there is of the call.
-    if (this.core.state.hungUp) return void this.core.stop()
+    if (this.core.state.phase === "reading") return void this.core.stop()
     this.asked = undefined
     const { callID, location } = this.core.state
     if (callID) void this.host.rpc.unread?.(callID, location, readID)?.catch(() => undefined)
@@ -223,7 +229,7 @@ export class Player {
     if (!sample?.callID) {
       const helper = this.helper
       this.helper = undefined
-      if (event.state === "done") void helper?.close().catch(() => helper.kill())
+      if (event.state === "done") void helper?.close()
       else helper?.kill()
     }
     // Why is the server's to know: the settings page's test says it.
