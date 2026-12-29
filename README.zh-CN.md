@@ -11,11 +11,13 @@
 
 给 OpenCode 打电话：你说要做什么，它去做，再把结果念给你听。
 
+听写和朗读可以全在你的 Mac 上完成。到 [mjshao.fun/work/opencode-sayso](https://mjshao.fun/work/opencode-sayso) 看看、听听。
+
 [![npm](https://img.shields.io/npm/v/opencode-sayso?color=ff6a3d)](https://www.npmjs.com/package/opencode-sayso)
 [![CI](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml/badge.svg)](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-ff6a3d)](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE)
 
-[安装](#install) · [看点](#highlights) · [通话条里的小人](#character) · [第一通电话](#first-call) · [本地还是 Grok](#engines) · [平时怎么用](#use) · [设置](#settings) · [换声音](#voices) · [隐私](#privacy) · [遇到问题](#troubleshooting) · [设计](#design)
+[安装](#install) · [看点](#highlights) · [通话条里的小人](#character) · [本地还是 Grok](#engines) · [平时怎么用](#use) · [设置](#settings) · [换声音](#voices) · [隐私](#privacy) · [遇到问题](#troubleshooting) · [设计](#design)
 
 <p align="center">
   <picture>
@@ -30,20 +32,29 @@
 
 ## 安装
 
-```sh
-opencode plugin add opencode-sayso
-```
+需要苹果芯片的 Mac、macOS 15 和 OpenCode 2.6，或更新的版本。
 
-要下载约 35 MB，占约 155 MB 硬盘。**安装时没有进度提示，请等命令自己结束。** 网络好时几秒，连 npm 慢时可能超过十分钟。装完完全退出 OpenCode 再打开，只关窗口不算。
+1. 装上 Say So，再装 [Hex](https://github.com/anomalyco/hex)，它在你的 Mac 上把你说的话写成文字：
+
+   ```sh
+   opencode plugin add opencode-sayso
+   brew install anomalyco/tap/hex
+   ```
+
+   第一条命令没有进度提示，请等它自己结束。装好后，`opencode plugin list` 里能看到 `opencode-sayso`。
+
+2. 打开一次 Hex，等它下载好识别模型。完全退出 OpenCode 再打开，只关窗口不算。它问要不要启用 Say So 时，选启用。
+3. 打开一个对话，点输入框里的声波按钮，允许使用麦克风。直接说你要做什么，说完停两秒左右，话就会发出去，答案会念给你听。
+4. 说“挂断”，或者点红色的挂断按钮。
+
+在终端里，用 `/voice` 开始和结束通话。用 [Grok](#engines) 的话，不用装 Hex。
 
 | 你的电脑                   | 能不能用                       |
 | -------------------------- | ------------------------------ |
 | 苹果芯片的 Mac             | 可以，本地和 Grok 都行         |
 | 英特尔 Mac、Linux、Windows | 有安装包，但还没有真正打过电话 |
 
-需要 OpenCode 2.6 或更新的版本。
-
-更新用 `opencode plugin update opencode-sayso`，卸载用 `opencode plugin remove opencode-sayso`。
+下载约 7 MB，占约 24 MB 硬盘。更新用 `opencode plugin update opencode-sayso`，卸载用 `opencode plugin remove opencode-sayso`。
 
 <a id="highlights"></a>
 
@@ -82,7 +93,14 @@ opencode plugin add opencode-sayso
   </picture>
 </p>
 
-桌面版和终端都能用。打字和说话可以混着来。
+**终端里也能用。** 打字和说话可以混着来。herdr 里小人是图片，别的终端用方块字符画出来。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@05ab5c93f07e43bcf04442579c280e49687508ad/docs/pictures/terminal-dark.png">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@05ab5c93f07e43bcf04442579c280e49687508ad/docs/pictures/terminal-light.png" alt="终端里的 Say So：输入框上面是通话条，右边的文字面板里，小人正在念答案" width="100%">
+  </picture>
+</p>
 
 <a id="character"></a>
 
@@ -99,7 +117,8 @@ opencode plugin add opencode-sayso
   </picture>
 </p>
 
-桌面版通话条的全部状态：
+<details>
+<summary>桌面版通话条的全部状态</summary>
 
 <p align="center">
   <picture>
@@ -200,24 +219,7 @@ opencode plugin add opencode-sayso
   </picture>
 </p>
 
-<a id="first-call"></a>
-
-## 打第一通电话
-
-这是苹果芯片 Mac 上最省事的办法，需要 macOS 15 或更新的版本。
-
-1. 安装负责听写的 [Hex](https://github.com/anomalyco/hex)，打开一次，等它下载好识别模型：
-
-   ```sh
-   brew install anomalyco/tap/hex
-   ```
-
-2. 打开 OpenCode 桌面版。它问要不要启用 Say So 时，选启用。
-3. 打开一个对话，点输入框里的声波按钮。macOS 询问麦克风权限时，点允许。
-4. 直接说你要做什么。说完停两秒左右，话就会发出去，答案会念给你听。
-5. 说“挂断”，或者点红色的挂断按钮。
-
-在终端里，用 `/voice` 开始和结束通话。
+</details>
 
 <a id="engines"></a>
 
@@ -366,6 +368,8 @@ Mac 桌面版的快捷键：
     <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/zh/palette-light.png" alt="配色：橙 #FF6A3D，墨 #14103A，奶油 #FFE9CF，纸白 #FFF6EA，青柠 #C9F13D，粉 #FF9ECB，紫 #2A1F66" width="600">
   </picture>
 </p>
+
+它是怎么搭起来的：[架构说明](https://github.com/nxxxsooo/opencode-sayso/blob/main/docs/architecture.md)（英文）。
 
 ## 许可
 

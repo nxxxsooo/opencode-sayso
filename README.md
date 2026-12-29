@@ -11,11 +11,13 @@ English · [简体中文](https://github.com/nxxxsooo/opencode-sayso/blob/main/R
 
 Call your OpenCode session: say what you want done, it does the work, and the result is read back to you.
 
+Listening and reading can both stay on your Mac. See and hear it at [mjshao.fun/work/opencode-sayso](https://mjshao.fun/work/opencode-sayso).
+
 [![npm](https://img.shields.io/npm/v/opencode-sayso?color=ff6a3d)](https://www.npmjs.com/package/opencode-sayso)
 [![CI](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml/badge.svg)](https://github.com/nxxxsooo/opencode-sayso/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-ff6a3d)](https://github.com/nxxxsooo/opencode-sayso/blob/main/LICENSE)
 
-[Install](#install) · [Highlights](#highlights) · [The character](#character) · [First call](#first-call) · [Local or Grok](#engines) · [Everyday use](#use) · [Settings](#settings) · [Voices](#voices) · [Privacy](#privacy) · [Troubleshooting](#troubleshooting) · [Design](#design)
+[Install](#install) · [Highlights](#highlights) · [The character](#character) · [Local or Grok](#engines) · [Everyday use](#use) · [Settings](#settings) · [Voices](#voices) · [Privacy](#privacy) · [Troubleshooting](#troubleshooting) · [Design](#design)
 
 <p align="center">
   <picture>
@@ -30,20 +32,29 @@ Call your OpenCode session: say what you want done, it does the work, and the re
 
 ## Install
 
-```sh
-opencode plugin add opencode-sayso
-```
+On an Apple silicon Mac with macOS 15 or newer and OpenCode 2.6 or newer:
 
-It downloads about 35 MB and takes about 155 MB of disk. **The command shows no progress: let it finish by itself.** That is seconds on a fast connection and can be over ten minutes on a slow one to npm. Then quit OpenCode fully, not only its window, and open it again.
+1. Add Say So, and [Hex](https://github.com/anomalyco/hex), which takes down what you say on your Mac:
+
+   ```sh
+   opencode plugin add opencode-sayso
+   brew install anomalyco/tap/hex
+   ```
+
+   The first command shows no progress: let it finish by itself. `opencode plugin list` then shows `opencode-sayso`.
+
+2. Open Hex once, so that it downloads its speech model. Quit OpenCode fully, not only its window, and open it again. Answer yes when it asks whether to enable Say So.
+3. Open a session, press the waveform button in the message box and allow the microphone. Say what you want done: about two seconds after you stop, your words are sent, and the answer is read to you.
+4. Say "hang up", or press the red button.
+
+In the terminal, `/voice` starts and ends a call. With [Grok](#engines) you do not need Hex.
 
 | Your computer             | Does it work                                      |
 | ------------------------- | ------------------------------------------------- |
 | Mac with Apple silicon    | Yes, with Local and with Grok                     |
 | Intel Mac, Linux, Windows | Built, but no real call has been made on them yet |
 
-It needs OpenCode 2.6 or newer.
-
-Update with `opencode plugin update opencode-sayso`, remove with `opencode plugin remove opencode-sayso`.
+It downloads about 7 MB and takes about 24 MB of disk. Update with `opencode plugin update opencode-sayso`, remove with `opencode plugin remove opencode-sayso`.
 
 <a id="highlights"></a>
 
@@ -82,7 +93,14 @@ Update with `opencode plugin update opencode-sayso`, remove with `opencode plugi
   </picture>
 </p>
 
-It works in the desktop app and the terminal. Type and talk in the same call.
+**In the terminal too.** Type and talk in the same call. herdr shows the character as a picture, other terminals draw it in block characters.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@05ab5c93f07e43bcf04442579c280e49687508ad/docs/pictures/terminal-dark.png">
+    <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@05ab5c93f07e43bcf04442579c280e49687508ad/docs/pictures/terminal-light.png" alt="Say So in the terminal: the call strip above the message box, and the transcript panel with the character reading an answer" width="100%">
+  </picture>
+</p>
 
 <a id="character"></a>
 
@@ -99,7 +117,8 @@ The character in the call strip moves with the sound of what it hears and reads.
   </picture>
 </p>
 
-Every state of the strip in the desktop app:
+<details>
+<summary>Every state of the strip in the desktop app</summary>
 
 <p align="center">
   <picture>
@@ -200,24 +219,7 @@ Every state of the strip in the desktop app:
   </picture>
 </p>
 
-<a id="first-call"></a>
-
-## Your first call
-
-This is the shortest way on an Apple silicon Mac, with macOS 15 or newer.
-
-1. Install [Hex](https://github.com/anomalyco/hex), which takes down what you say, and open it once so that it downloads its speech model:
-
-   ```sh
-   brew install anomalyco/tap/hex
-   ```
-
-2. Open the OpenCode desktop app. Answer yes when it asks whether to enable Say So.
-3. Open a session and press the waveform button in the message box. Allow the microphone when macOS asks.
-4. Say what you want done. About two seconds after you stop, your words are sent, and the answer is read to you.
-5. Say "hang up", or press the red button.
-
-In the terminal, `/voice` starts and ends a call.
+</details>
 
 <a id="engines"></a>
 
@@ -366,6 +368,8 @@ Every option, every notice and how it works: [reference](https://github.com/nxxx
     <img src="https://cdn.jsdelivr.net/gh/nxxxsooo/opencode-sayso@2a39a239ae5cc65b95dfda09ce50f95e9ed4e25c/docs/pictures/palette-light.png" alt="The palette: Orange #FF6A3D, Ink #14103A, Cream #FFE9CF, Paper #FFF6EA, Lime #C9F13D, Pink #FF9ECB, Violet #2A1F66" width="600">
   </picture>
 </p>
+
+How it is built: [architecture](https://github.com/nxxxsooo/opencode-sayso/blob/main/docs/architecture.md).
 
 ## License
 
