@@ -270,6 +270,16 @@ async function hungUp() {
   return h
 }
 
+describe("a part asked for while the answer is read", () => {
+  test("is read in its place, where the button alone would stop", async () => {
+    const h = harness()
+    await h.toggle("a")
+    await h.player.toggle("ses", "a", LOCATION, { from: { passage: 0, at: 2 }, revision: "r1" })
+    expect(h.calls.filter((call) => call.startsWith("rpc.read"))).toHaveLength(2)
+    expect(h.player.playing).toBe("a")
+  })
+})
+
 describe("during a reading that outlasts a hang-up", () => {
   test("the play button ends it and reads outside the call", async () => {
     const h = await hungUp()
@@ -302,5 +312,49 @@ describe("speakers that do not open", () => {
     await settle()
     expect(h.complaints).toEqual(["no speaker"])
     expect(h.player.playing).toBeUndefined()
+  })
+})
+
+function controlled() {
+  const h = harness()
+  const asked: string[] = []
+  const server = { answer: (next: string): ReadAnswer => started(next) }
+  h.host.rpc.control = async (input) => {
+    asked.push(`${input.action} ${input.readID}`)
+    return server.answer(input.next!)
+  }
+  return { ...h, asked, server: { ...h.server, ...server }, answers: server }
+}
+
+describe("a reading with no call on that is controlled", () => {
+  test("is silent at once when paused, and asked for from that place to go on", async () => {
+    const h = controlled()
+    await h.toggle("m1")
+    await h.player.control("toggle")
+    expect(h.calls.slice(-2)).toEqual(["helper.kill", "rpc.unread - /project"])
+    expect(h.player.reading).toEqual({ messageID: "m1", readID: "read_1", paused: true })
+    expect(h.player.playing).toBe("m1")
+    await h.player.control("toggle")
+    expect(h.asked).toEqual(["toggle read_1"])
+    expect(h.player.reading).toMatchObject({ messageID: "m1", paused: false })
+  })
+
+  test("is stopped by the play button while paused, and can still be gone on with", async () => {
+    const h = controlled()
+    await h.toggle("m1")
+    await h.player.control("toggle")
+    await h.toggle("m1")
+    expect(h.player.playing).toBeUndefined()
+    expect(h.player.reading).toMatchObject({ messageID: "m1", paused: true })
+  })
+
+  test("is over, and says nothing, where there is nothing further", async () => {
+    const h = controlled()
+    h.answers.answer = () => ({ started: false, ended: true })
+    await h.toggle("m1")
+    await h.player.control("next")
+    expect(h.asked).toEqual(["next read_1"])
+    expect(h.player.reading).toBeUndefined()
+    expect(h.complaints).toEqual([])
   })
 })

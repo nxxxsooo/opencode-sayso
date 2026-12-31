@@ -180,7 +180,10 @@ a second service on the same database picks up your unfinished sessions and trie
 ### Call logs
 
 With logging on, each call writes `~/.local/state/opencode-sayso/calls/<time>-<callID>.jsonl`: transcripts, tool
-calls, what was sent to Grok, and errors. It is the first place to look when a call misbehaves.
+calls, what was sent to Grok, and errors. It is the first place to look when a call misbehaves. A reading with no call
+writes `<time>-read-<id>.jsonl` in the same folder.
+
+For each piece read, `read-end` has `silence`: how long nothing sounded before it, in milliseconds.
 
 ## Packages
 

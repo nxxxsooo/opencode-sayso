@@ -1,7 +1,7 @@
 /** What a call can be told to do from the terminal: the commands, their slash names and keys. */
 
 /** The commands that can have a key, set by the `keybinds` option. */
-export type Keyed = "toggle" | "stop" | "mute" | "panel" | "voice"
+export type Keyed = "toggle" | "stop" | "mute" | "panel" | "voice" | "previous" | "pause" | "next"
 /** A key, several as alternatives, or `false` for none. */
 export type KeyOption = string | readonly string[] | false
 export type Actions = Record<Keyed | "send" | "discard", () => void | Promise<void>>
@@ -13,6 +13,9 @@ const DEFAULTS: Record<Keyed, KeyOption> = {
   mute: "ctrl+y",
   panel: "ctrl+s",
   voice: false,
+  previous: false,
+  pause: false,
+  next: false,
 }
 
 const COMMANDS: {
@@ -33,6 +36,9 @@ const COMMANDS: {
   { action: "mute", title: "mute or unmute the microphone", slash: { name: "voice-mute" } },
   { action: "send", title: "send what I said now", slash: { name: "voice-send" } },
   { action: "discard", title: "discard what I said", slash: { name: "voice-discard" } },
+  { action: "previous", title: "previous section of the reading", slash: { name: "voice-previous" } },
+  { action: "pause", title: "pause the reading or go on", slash: { name: "voice-pause" } },
+  { action: "next", title: "next section of the reading", slash: { name: "voice-next" } },
   { action: "panel", title: "show or hide the transcript", slash: { name: "voice-panel" } },
   { action: "voice", title: "choose the voice", slash: { name: "voice-pick" } },
 ]

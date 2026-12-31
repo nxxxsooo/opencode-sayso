@@ -210,6 +210,8 @@ export interface Conversation {
   mainActivity?: string
   /** The message whose passage is being read again. */
   replaying?: string
+  /** The reading that can be paused, gone on with and moved in. */
+  controls?: { readID: string; paused: boolean }
 }
 
 export interface CallState extends CallIdentity, CallService, CallAudio, CallNotes, Conversation {
@@ -276,6 +278,7 @@ export type ServerEvent =
   | { name: "control"; callID: string; action: "mute" }
   | { name: "opened"; callID: string; sessionID: string; page: string }
   | { name: "replaying"; callID: string; messageID?: string }
+  | { name: "controls"; callID: string; readID?: string; paused?: boolean }
   | ({ name: "using"; callID: string; fallback?: Fallback; moved?: boolean } & Using)
 
 /** How a reading with no call on ended. */
@@ -285,13 +288,22 @@ export type ReadingEvent = {
   message?: string
   code?: "grokDown" | "grokDownSystem"
 }
+/** A stretch of an answer: `Place` in `src/server/replay.ts`. */
+export type Place = { passage: number; at: number }
+/** Of an answer: from one place to another, as it was at `revision`. */
+export type ReadPart = { from?: Place; to?: Place; revision?: string }
+/** What can be done with a reading: pause it or go on, or move to another of its sections. */
+export type ReadingMove = "toggle" | "previous" | "next"
+
 export type ReadAnswer = {
   started: boolean
   reason?: string
-  code?: "readUnavailable" | "inCall" | "inMeeting"
+  code?: "readUnavailable" | "inCall" | "inMeeting" | "answerChanged" | "nothingToRead"
   readID?: string
   url?: string
   token?: string
+  /** Nothing further to read: it is over. */
+  ended?: boolean
 }
 
 export interface CallRpc {
@@ -335,11 +347,10 @@ export interface CallRpc {
       callID?: string
       sessionID: string
       messageID: string
-      passage?: number
       readID: string
       speed?: number
       engine?: string
-    },
+    } & ReadPart,
     location: Location | undefined,
   ): Promise<ReadAnswer>
   preview?(
@@ -347,6 +358,17 @@ export interface CallRpc {
     location: Location | undefined,
   ): Promise<ReadAnswer>
   unread?(callID: string | undefined, location: Location | undefined, readID?: string): Promise<unknown>
+  control?(
+    input: {
+      callID?: string
+      readID: string
+      action: ReadingMove
+      next?: string
+      speed?: number
+      engine?: string
+    },
+    location?: Location,
+  ): Promise<ReadAnswer>
   readings?(handler: (event: ReadingEvent) => void): () => void
   /** Every event of every call on this server. The result stops listening. */
   listen(handler: (event: ServerEvent) => void): () => void

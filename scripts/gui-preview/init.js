@@ -6,6 +6,7 @@
 // oxlint-disable no-await-in-loop -- the command loop reads one file after another
 const plugin = require("@opencode/plugin").default || require("@opencode/plugin")
 const { createViews } = require("./ui/index")
+const { addReplay } = require("./replay")
 const { stageOf } = require("./call/core")
 const { DEFAULTS } = require("./settings")
 const { fill, MESSAGES } = require("./call/messages")
@@ -81,6 +82,15 @@ module.exports = plugin.defineWindow((ctx) => {
       muted: { ...base, muted: true, mainActivity: "editing code" },
       noinput: { ...base, noInput: "USB Microphone" },
       reconnecting: { ...base, phase: "reconnecting" },
+      "reading-aloud": {
+        ...base,
+        levels: { input: 0, sent: 0, speaker: 0.6 },
+        replaying: "read",
+        controls: { readID: "r", paused: false },
+      },
+      "reading-paused": { ...base, replaying: "read", controls: { readID: "r", paused: true } },
+      "play-reading": blank(),
+      "play-paused": blank(),
       error: {
         ...base,
         phase: "error",
@@ -117,7 +127,7 @@ module.exports = plugin.defineWindow((ctx) => {
           : { ok: true },
       settings: () => settings,
       remote: () => false,
-      meeting: () => undefined,
+      meeting: () => false,
       switchable: () => false,
       switched: () => false,
       polishedBy: () => "",
@@ -134,18 +144,41 @@ module.exports = plugin.defineWindow((ctx) => {
       hangUp: () => apply("idle"),
       toggleMute: () => patch({ muted: !shown.muted }),
       openTranscript: () => Layout.TogglePanel("transcript"),
+      stopReading: () => {},
+      control: () => patch({ controls: { readID: "r", paused: !shown.controls?.paused } }),
       onSettings: (next) => (settings = next),
     },
   )
 
   // As gui/init.ts does: the app draws the composer's toolbar once, so the button is added again.
   const addButton = () =>
+    views.buttonShown() &&
     ctx.AddSlot({ id: "call", at: "composer.toolbar", render: (view, props) => views.button(view, props) })
   let button = addButton()
   listeners.add(() => {
-    button.Withdraw()
+    button?.Withdraw?.()
     button = addButton()
   })
+  // The play row, as it is with no call on and the latest answer being read, or paused.
+  const latest = () => {
+    const sessionID = Sessions.Routed()?.id
+    return sessionID && ctx.GetService("Timeline").Turns(sessionID).at(-1)?.messageId
+  }
+  const reading = () => (name.startsWith("play-") ? { messageID: latest(), paused: name === "play-paused" } : undefined)
+  const replay = addReplay(ctx, {
+    playing: () => reading()?.messageID,
+    reading,
+    control: () => {},
+    local: () => true,
+    toggle: () => {},
+    passages: async () => undefined,
+    notCopied: () => {},
+    onChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  })
+  ctx.Disposing.Connect(() => replay.dispose())
   ctx.AddSlot({ id: "strip", at: "composer.before", render: (view, props) => views.strip(view, props) })
   ctx.AddPanel({
     id: "transcript",

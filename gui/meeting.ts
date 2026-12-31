@@ -5,7 +5,7 @@
  */
 import type { HexMeeting, MeetingRefusal, MeetingSheet, MeetingState, MeetingWords } from "../src/shared/meeting"
 import type { RpcResponse } from "./host"
-import { INTRO_MS, type ButtonView } from "./ui/model"
+import { INTRO_MS } from "./ui/model"
 
 const EVENT = "rpc.sayso.meeting"
 /** Seconds. */
@@ -374,22 +374,4 @@ export function offerView(recording: { title: string }, t: Translate): MeetingVi
     important: false,
     actions: ["sitIn", "quiet"],
   }
-}
-
-/** The composer's button while a meeting is on: as in a call, it ends it. */
-export function meetingButton(
-  state: MeetingState | undefined,
-  sessionID: string | undefined,
-  t: Translate,
-): ButtonView | undefined {
-  if (!state || state.phase === "unfinished" || state.phase === "done") return undefined
-  if (state.phase !== "listening") {
-    const label = t(`meeting.${state.phase}`)
-    return { kind: "closing", label, help: label, disabled: true }
-  }
-  const label =
-    state.sessionID === sessionID
-      ? t("meeting.action.end")
-      : t("meeting.endElsewhere", { title: state.title || t("ui.otherSession") })
-  return { kind: "live", label, help: label, disabled: false }
 }

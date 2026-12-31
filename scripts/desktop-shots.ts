@@ -223,8 +223,11 @@ try {
     const desktop = await launch()
     try {
       await desktop.eventually(
-        "the call button",
-        async () => (await desktop.get({ key: "js:opencode-sayso:slot:composer.toolbar:call" }))?.label,
+        "the call button, or the strip in its place",
+        async () =>
+          (await desktop.get({ key: "js:opencode-sayso:slot:composer.toolbar:call" }))?.label ||
+          (await desktop.texts("slot:composer.before:strip")).length ||
+          undefined,
       )
       if (shot.newPage) await Bun.sleep(3_000)
       const page = (PAGE_DEMOS as readonly string[]).includes(shot.demo ?? "")

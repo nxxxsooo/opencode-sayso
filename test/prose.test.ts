@@ -25,9 +25,9 @@ describe("what of an answer is read", () => {
       "测试都通过了，一共三百六十四个。",
       "改动。",
       "登录页的按钮挪到了右边。",
-      "见设计稿，在。",
+      "见设计稿，在 direct.ts。",
       "a.ts：1.",
-      "Run bun test before you merge. See and for more.",
+      "Run bun test before you merge. See example.com and e2e-direct.ts for more.",
     ])
   })
 
@@ -70,12 +70,40 @@ describe("what of an answer is read", () => {
     expect(performance.now() - began).toBeLessThan(300)
   })
 
+  test("leaves no hole in a sentence where it names a file or a path", () => {
+    expect(prose("File: `docs/notes/plan.md` and its `src/pages/`, in the site repo")).toEqual([
+      "File: plan.md and its pages, in the site repo.",
+    ])
+    expect(prose("It writes a page with scenes, options and `scripts/preview.py`.")).toEqual([
+      "It writes a page with scenes, options and preview.py.",
+    ])
+    expect(prose("Open ~/Documents/sync/Docs, then say `/voice` or `<id>`.")).toEqual([
+      "Open Docs, then say voice or id.",
+    ])
+    expect(prose("Keep `__init__` and [`a_b.ts:3`](https://example.com).")).toEqual(["Keep __init__ and a_b.ts."])
+  })
+
+  test("says a stand-in for a long command, so that the sentence still stands", () => {
+    const command = "`bun scripts/e2e-direct.ts --rehearse --lost --gaps 1.6,2.2`"
+    expect(prose(`Run it yourself: ${command} covers yesterday`)).toEqual([
+      "Run it yourself: the code covers yesterday.",
+    ])
+    expect(prose(`自己跑一遍：${command} 就能看到昨天的。`)).toEqual(["自己跑一遍：这段代码就能看到昨天的。"])
+  })
+
+  test("does not join a heading to the text before it in one piece", () => {
+    const blocks = ["One.", "I reviewed it.", "Plan for the loop skill.", "Three steps."]
+    expect(pieces(blocks, 200, new Set([2]))).toEqual(["One. I reviewed it.", "Plan for the loop skill. Three steps."])
+  })
+
   test("keeps ordinary words with a slash or a dot in them", () => {
     expect(prose("Use TCP/IP and v2.6 of it, and/or wait.")).toEqual(["Use TCP/IP and v2.6 of it, and/or wait."])
   })
 
-  test("is given to a voice sentence by sentence first, so that it starts early", () => {
-    expect(pieces(["第一句。第二句。第三句。第四句。"], 10)).toEqual(["第一句。", "第二句。第三句。", "第四句。"])
+  test("begins with a short piece, but one long enough for the next to be made meanwhile", () => {
+    const sentence = "这一句大约要念两秒多钟。"
+    expect(pieces([sentence.repeat(6)])).toEqual([sentence.repeat(3), sentence.repeat(3)])
+    expect(pieces(["第一句。第二句。第三句。第四句。"], 10)).toEqual(["第一句。第二句。", "第三句。第四句。"])
     for (const piece of pieces(["很".repeat(500)], 100)) expect(piece.length).toBeLessThanOrEqual(100)
   })
 })

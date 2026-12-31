@@ -255,7 +255,7 @@ describe("the mouth", () => {
     h.grok.done(id)
     h.clock.advance(7_000)
     await flush()
-    expect(said.spoken).toEqual({ how: "lost", text: "" })
+    expect(said.spoken).toEqual({ how: "lost", text: "", silence: 0 })
     // What was dropped took no time on the speaker.
     expect(h.played()).toBe(3)
   })
@@ -381,7 +381,7 @@ describe("the mouth", () => {
     h.clock.advance(4_000)
     h.grok.event({ kind: "speech-started", itemID: "a" })
     await flush()
-    expect(said.spoken).toEqual({ how: "cut", text: "一二三四" })
+    expect(said.spoken).toEqual({ how: "cut", text: "一二三四", silence: 0 })
     expect(h.clears()).toBe(1)
     expect(h.cancelled()).toEqual([id])
     // What still arrives of it is not played.
@@ -412,13 +412,144 @@ describe("the mouth", () => {
     h.clock.advance(WIRE.start)
     await flush()
     expect(h.forced()).toHaveLength(2)
-    expect(said.spoken).toEqual({ how: "lost", text: "" })
+    expect(said.spoken).toEqual({ how: "lost", text: "", unanswered: true })
   })
 
   test("says one text at a time", () => {
     const h = harness()
     h.say(PASSAGE)
     expect(() => h.wire.say("再说一句。")).toThrow("one text at a time")
+  })
+})
+
+describe("a response that is late", () => {
+  test("is waited for while its sound arrives, though its words come seven seconds after", async () => {
+    const h = harness()
+    const said = h.say(PASSAGE)
+    h.clock.advance(300)
+    const id = h.grok.created()
+    h.clock.advance(2_200)
+    h.grok.sound(id, 3)
+    h.clock.advance(7_000)
+    h.grok.words(id, PASSAGE)
+    h.grok.done(id)
+    h.clock.advance(3_000)
+    await flush()
+    expect(h.forced()).toHaveLength(1)
+    expect(h.cancelled()).toEqual([])
+    expect(said.spoken).toMatchObject({ how: "heard", text: PASSAGE, silence: 9_500 })
+  })
+
+  test("is not asked for again while Grok is still speaking what it was told to stop", async () => {
+    const h = harness()
+    h.say("第一段，说到一半被打断。")
+    const old = h.grok.created()
+    h.grok.words(old, "第一段，说到一半被打断。")
+    h.grok.sound(old, 1)
+    h.wire.hush()
+    await flush()
+    const said = h.say(PASSAGE)
+    // Grok goes on with the one that was stopped, and only then begins the next.
+    for (let second = 0; second < 26; second += 2) {
+      h.clock.advance(2_000)
+      h.grok.sound(old, 2)
+    }
+    h.grok.done(old)
+    const ours = h.grok.created()
+    h.grok.words(ours, PASSAGE)
+    h.grok.sound(ours, 1)
+    h.grok.done(ours)
+    h.clock.advance(1_000)
+    await flush()
+    expect(h.forced()).toHaveLength(2)
+    expect(said.spoken?.how).toBe("heard")
+  })
+
+  test("that shows nothing of its words is given up in time, and not asked for twice", async () => {
+    const h = harness()
+    const said = h.say(PASSAGE)
+    const id = h.grok.created()
+    h.grok.sound(id, 3)
+    h.clock.advance(WIRE.late)
+    await flush()
+    expect(WIRE.late).toBeLessThan(30_000)
+    expect(h.forced()).toHaveLength(1)
+    expect(h.cancelled()).toEqual([id])
+    expect(h.played()).toBe(0)
+    expect(said.spoken).toEqual({ how: "lost", text: "", unanswered: true })
+  })
+})
+
+/** Two texts, the second given as soon as all of the first one's sound is here. */
+const two = () => {
+  const h = harness()
+  const results: Spoken[] = []
+  const give = (text: string, arrived?: () => void) =>
+    void h.wire.say(text, undefined, undefined, arrived).then((spoken) => results.push(spoken))
+  const answer = (text: string, seconds: number) => {
+    const id = h.grok.created()
+    h.grok.words(id, text)
+    h.grok.sound(id, seconds)
+    h.grok.done(id)
+    return id
+  }
+  let arrived = 0
+  give("第一段。", () => arrived++)
+  answer("第一段。", 4)
+  give("第二段。")
+  answer("第二段。", 5)
+  return { ...h, results, answer, arrived: () => arrived }
+}
+
+describe("a text given to be heard after another", () => {
+  test("goes to the speaker as the first ends, and each is heard at its own end", async () => {
+    const h = two()
+    expect([h.arrived(), h.played()]).toEqual([1, 4])
+    h.clock.advance(4_000 - WIRE.lead)
+    expect(h.played()).toBe(9)
+    h.clock.advance(WIRE.lead)
+    await flush()
+    expect(h.results.map((each) => [each.text, each.silence])).toEqual([["第一段。", 0]])
+    h.clock.advance(5_000)
+    await flush()
+    expect(h.results.map((each) => [each.how, each.text, each.silence])).toEqual([
+      ["heard", "第一段。", 0],
+      ["heard", "第二段。", 0],
+    ])
+  })
+
+  test("can be taken back before its turn, leaving the first as it was", async () => {
+    const h = two()
+    expect(h.wire.drop()).toBe(true)
+    h.clock.advance(4_000)
+    await flush()
+    expect(h.results.map((each) => each.how)).toEqual(["lost", "heard"])
+    expect([h.played(), h.clears()]).toEqual([4, 0])
+  })
+
+  test("is stopped with the first, unheard", async () => {
+    const h = two()
+    h.clock.advance(2_000)
+    h.wire.hush()
+    await flush()
+    expect(h.results).toEqual([
+      { how: "cut", text: "第一", silence: 0 },
+      { how: "lost", text: "" },
+    ])
+    h.clock.advance(10_000)
+    expect([h.played(), h.clears()]).toEqual([4, 1])
+  })
+
+  test("is stopped by its own part when the user speaks during it", async () => {
+    const h = two()
+    h.clock.advance(6_500)
+    await flush()
+    h.grok.event({ kind: "speech-started", itemID: "a" })
+    await flush()
+    expect(h.results.map((each) => [each.how, each.text])).toEqual([
+      ["heard", "第一段。"],
+      ["cut", "第二"],
+    ])
   })
 })
 
@@ -446,7 +577,7 @@ describe("a connection that drops", () => {
     h.clock.advance(1_000)
     h.wire.close()
     await flush()
-    expect(said.spoken).toEqual({ how: "lost", text: "测试都通过了，", short: true })
+    expect(said.spoken).toEqual({ how: "lost", text: "测试都通过了，", short: true, silence: 0 })
     expect(h.clears()).toBe(0)
     // The next connection speaks after it.
     expect(h.speaker.playEnd).toBe(h.clock.now() + 2_000)

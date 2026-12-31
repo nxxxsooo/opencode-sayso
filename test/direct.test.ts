@@ -9,6 +9,7 @@ import { LIMITS } from "../src/server/limits"
 import { line } from "../src/server/phrases"
 import type { Tidied } from "../src/server/polish"
 import type { Mouth, Spoken } from "../src/server/speech"
+import { Wire } from "../src/server/wire"
 import { FakeClock, flush } from "./support/clock"
 
 /** A mouth that says what it is given when the test lets it. */
@@ -23,13 +24,16 @@ class FakeMouth implements Mouth {
   sounded = true
   /** How much of it they had heard when it is cut. */
   reached = ""
+  /** A text's first sound is at the speaker as soon as it is given. */
+  instant = false
   private saying: { text: string; settle(spoken: Spoken): void } | undefined
 
-  say(text: string) {
+  say(text: string, _voice?: string, began?: () => void) {
     if (this.saying) throw new Error("two texts at once")
     this.said.push(text)
     return new Promise<Spoken>((resolve) => {
       this.saying = { text, settle: resolve }
+      if (this.instant) began?.()
     })
   }
 
@@ -42,6 +46,11 @@ class FakeMouth implements Mouth {
   finish(ms = 60_000) {
     const text = this.saying?.text ?? ""
     this.end({ how: "heard", text, ms })
+  }
+
+  /** The voice was waited for in vain. */
+  unanswered() {
+    this.end({ how: "lost", text: "", unanswered: true })
   }
 
   /** No speech output could make a sound of it. */
@@ -103,6 +112,8 @@ function harness(
   const ends: string[] = []
   const read: string[] = []
   const replaying: (string | undefined)[] = []
+  /** What the interface is told it can control. */
+  const controllable: ({ readID: string; paused: boolean } | undefined)[] = []
   const activity: string[] = []
   const previewed: string[] = []
   const created: Record<string, unknown>[] = []
@@ -120,6 +131,8 @@ function harness(
     uncreatable: undefined as string | undefined,
     /** A session's own times of when it was last busy and idle. */
     times: {} as { busy?: number; idle?: number },
+    /** The messages the session has in its context. */
+    context: [] as unknown[],
     /** Sessions that have been deleted. */
     gone: new Set<string>(),
     /** A session takes its time to be made; `make()` lets it. */
@@ -161,6 +174,7 @@ function harness(
         const parentID = input.sessionID === "ses_child" ? "ses_a" : undefined
         return { title: titles[input.sessionID], parentID, time: state.times }
       },
+      context: async () => state.context,
       // It returns at once: no run is under way in any session.
       wait: async () => {},
       create: async (input: Record<string, unknown>) => {
@@ -204,6 +218,7 @@ function harness(
       },
       control: (action) => controls.push(action),
       replaying: (messageID) => replaying.push(messageID),
+      controls: (reading) => controllable.push(reading),
       previewed: (readID, how) => previewed.push(`${readID} ${how}`),
       opened: (sessionID, page) => opened.push(`${page} ${sessionID}`),
       notice: (message, code) => notices.push(code ?? message),
@@ -310,6 +325,7 @@ function harness(
     ends,
     read,
     replaying,
+    controllable,
     activity,
     previewed,
     created,
@@ -3974,5 +3990,374 @@ describe("the strip once nothing of theirs is being worked on", () => {
     await h.he.sends("顺便看一下 README。")
     h.session("ses_a").calls("bash")
     expect(h.activity).toEqual([])
+  })
+})
+
+/**
+ * A call on a connection to a stand-in that does as Grok does: it speaks the texts it is given
+ * one after another, its first sound half a second after it starts on one, the rest at once.
+ */
+function onGrok() {
+  const h = harness()
+  const asked: string[] = []
+  /** What the speaker has been given, by when it is heard. Cleared, the rest of it is not. */
+  const played: { start: number; end: number }[] = []
+  const speaker = { playEnd: 0 }
+  const queued: string[] = []
+  let speaking = false
+  let responses = 0
+  const next = () => {
+    const text = queued.shift()
+    speaking = text !== undefined
+    if (text === undefined) return
+    const id = `resp_${++responses}`
+    wire.handle({ kind: "response-created", responseID: id })
+    h.clock.after(500, () => {
+      wire.handle({ kind: "assistant-delta", responseID: id, itemID: id, text })
+      // A tenth of a second of sound for each character.
+      const audio = Buffer.alloc(text.length * 4_800).toString("base64")
+      wire.handle({ kind: "audio", responseID: id, itemID: id, audio })
+      wire.handle({ kind: "response-done", responseID: id, status: "completed" })
+      next()
+    })
+  }
+  const wire: Wire = new Wire(
+    {
+      send: (message) => {
+        const item = message.item as { content: { text: string }[] } | undefined
+        if (!item) return
+        asked.push(item.content[0].text)
+        queued.push(item.content[0].text)
+        if (!speaking) next()
+      },
+      play: (pcm) => {
+        const start = Math.max(h.clock.now(), speaker.playEnd)
+        played.push({ start, end: start + pcm.length / 48 })
+        return true
+      },
+      clear: () => {
+        const now = h.clock.now()
+        for (const each of played) each.end = Math.min(each.end, Math.max(now, each.start))
+        for (let index = played.length - 1; index >= 0; index--)
+          if (played[index].end === played[index].start) played.splice(index, 1)
+      },
+      error: () => undefined,
+      local: false,
+    },
+    h.direct,
+    speaker,
+    h.clock,
+  )
+  h.direct.attach(wire)
+  const run = async (milliseconds: number) => {
+    for (let at = 0; at < milliseconds; at += 100) {
+      h.clock.advance(100)
+      // oxlint-disable-next-line no-await-in-loop -- time passes a step at a time
+      await flush()
+    }
+  }
+  /** The quiet between each sound and the one before it. */
+  const gaps = () => played.slice(1).map((each, index) => each.start - played[index].end)
+  return { ...h, wire, asked, played, speaker, run, gaps }
+}
+
+describe("a reading in pieces on a connection", () => {
+  const PIECES = ["第一段说的是登录页。", "第二段说的是测试。", "第三段说的是文档。"]
+  const replayed = async () => {
+    const h = onGrok()
+    h.direct.replay("ses_a", "msg_1", PIECES)
+    await h.run(700)
+    return h
+  }
+
+  test("is heard with no gap between its pieces", async () => {
+    const h = await replayed()
+    await h.run(5_000)
+    expect(h.asked).toEqual(PIECES)
+    expect(h.gaps()).toEqual([0, 0])
+    expect(h.read).toEqual(PIECES)
+    expect(h.replaying.filter((id) => id === undefined)).toHaveLength(1)
+  })
+
+  test("says which piece is being heard, with the next one made already", async () => {
+    const h = await replayed()
+    expect(h.asked).toEqual(PIECES.slice(0, 2))
+    expect(h.read).toEqual([])
+    await h.run(1_000)
+    expect(h.read).toEqual(PIECES.slice(0, 1))
+  })
+
+  test("is stopped with the piece made ahead", async () => {
+    const h = await replayed()
+    h.direct.stopReading()
+    await h.run(5_000)
+    expect(h.played).toHaveLength(1)
+    expect(h.asked).toHaveLength(2)
+    expect(h.speaker.playEnd).toBeLessThanOrEqual(h.clock.now() - 5_000)
+  })
+
+  test("is spoken over with the piece made ahead, and gone on with from where it was after a noise", async () => {
+    const h = await replayed()
+    h.direct.began("cough", h.clock.now())
+    await flush()
+    h.clock.advance(3_000)
+    expect(h.played).toHaveLength(1)
+    h.direct.paused("cough")
+    h.direct.heard("cough", "")
+    await h.run(6_000)
+    expect(h.asked.slice(2)).toEqual(PIECES)
+    expect(h.read.slice(-2)).toEqual(PIECES.slice(1))
+  })
+
+  test("is left where the user's words stop it", async () => {
+    const h = await replayed()
+    h.he.says("好了，先不用念了。")
+    await h.run(8_000)
+    expect(h.played).toHaveLength(1)
+    expect(h.asked).toHaveLength(2)
+  })
+
+  test("is read to its end by a call that is hung up, and only then is the call done", async () => {
+    const h = await replayed()
+    let done = 0
+    expect(h.direct.wind(() => done++)).toBe(true)
+    await h.run(1_200)
+    expect(done).toBe(0)
+    await h.run(4_000)
+    expect(h.asked).toEqual(PIECES)
+    expect(h.gaps()).toEqual([0, 0])
+    expect(done).toBe(1)
+  })
+
+  test("puts a permission request that arrives during it where it was put before: after the answer", async () => {
+    const h = onGrok()
+    await working(h)
+    const session = h.session("ses_a")
+    const long = "这是一句很长的话，用来把回答分成几段来读。".repeat(40)
+    session.writes(`🔊 ${long}`)
+    await h.run(700)
+    expect(h.asked).toHaveLength(2)
+    await session.asks("per_1", "bash", ["git push"])
+    await h.run(200_000)
+    expect(h.asked.slice(0, -1).join("")).toBe(long)
+    expect(h.asked.at(-1)).toContain("请在屏幕上决定")
+    expect(
+      h
+        .gaps()
+        .slice(0, -1)
+        .every((gap) => gap === 0),
+    ).toBe(true)
+  })
+
+  test("says one of the call's own lines before the piece made ahead", async () => {
+    const h = await replayed()
+    h.direct.gone("lost_1")
+    await h.run(12_000)
+    expect(h.asked.slice(2, 4)).toEqual([line("unheard", "en"), PIECES[1]])
+  })
+
+  test("takes the piece made ahead back as the engine is about to change", async () => {
+    const h = await replayed()
+    h.direct.holdOff(true)
+    await h.run(5_000)
+    expect(h.played).toHaveLength(1)
+    expect(h.read).toEqual(PIECES.slice(0, 1))
+    expect(h.direct.between()).toBe(true)
+  })
+})
+
+test("a text no voice answers for is not asked for again, and the silence ends there", async () => {
+  const h = harness()
+  h.direct.replay("ses_a", "msg_1", ["第一段。", "第二段。"])
+  h.mouth.unanswered()
+  await flush()
+  expect(h.mouth.said).toEqual(["第一段。"])
+  expect(h.notices).toEqual(["readUnavailable"])
+})
+
+describe("a reading that is controlled", () => {
+  const PIECES = ["登录页修好了。还有一处样式。", "样式也改了。", "测试全部通过。", "文档也更新了。"]
+  /** Two pieces in the first section, one in each of the other two. */
+  const reading = (h = harness()) => {
+    h.mouth.instant = true
+    h.direct.replay("ses_a", "msg_1", PIECES, { sections: [0, 0, 1, 2], readID: "r" })
+    const move = async (action: "toggle" | "previous" | "next") => {
+      const done = h.direct.control("r", action)
+      await flush()
+      return done
+    }
+    const finish = async () => {
+      h.mouth.finish()
+      await flush()
+    }
+    return { ...h, move, finish }
+  }
+  const paused = async (on = harness()) => {
+    const h = reading(on)
+    h.mouth.reached = PIECES[0]!.slice(0, 10)
+    await h.move("toggle")
+    return h
+  }
+
+  test("is silent at once when paused, and goes on with the sentence that was cut", async () => {
+    const h = await paused()
+    expect(h.mouth.hushed).toBe(1)
+    expect(h.mouth.busy).toBe(false)
+    expect(h.controllable.at(-1)).toEqual({ readID: "r", paused: true })
+    expect(h.replaying).not.toContain(undefined)
+    h.clock.advance(3_600_000)
+    await h.move("toggle")
+    expect(h.mouth.said).toEqual([PIECES[0]!, "还有一处样式。"])
+    expect(h.controllable.at(-1)).toEqual({ readID: "r", paused: false })
+    await h.finish()
+    await h.finish()
+    await h.finish()
+    await h.finish()
+    expect(h.mouth.said.slice(2)).toEqual(PIECES.slice(1))
+    expect(h.controllable.at(-1)).toBeUndefined()
+    expect(h.replaying.at(-1)).toBeUndefined()
+  })
+
+  test("keeps other answers waiting while paused, and still says a permission request", async () => {
+    const on = harness()
+    await working(on)
+    const h = await paused(on)
+    h.session("ses_a").writes("🔊 另一个回答。")
+    await flush()
+    expect(h.mouth.busy).toBe(false)
+    await h.session("ses_a").asks("per_1", "bash", ["rm -rf build"])
+    expect(h.mouth.said.at(-1)).toContain("rm -rf build")
+    await h.finish()
+    expect(h.mouth.said).not.toContain("另一个回答。")
+  })
+
+  test("reads the answer to what the user says, and can be gone on with after it", async () => {
+    const h = await paused()
+    await working(h)
+    expect(h.replaying.at(-1)).toBeUndefined()
+    h.session("ses_a").writes("🔊 跑完了。")
+    await flush()
+    expect(h.mouth.said.at(-1)).toBe("跑完了。")
+    await h.finish()
+    expect(h.controllable.at(-1)).toEqual({ readID: "r", paused: true })
+    await h.move("toggle")
+    expect(h.mouth.said.at(-1)).toBe("还有一处样式。")
+  })
+
+  test("gives way to the play button of another answer, and is still there after it", async () => {
+    const h = await paused()
+    h.direct.replay("ses_a", "msg_9", ["另一条。"], { readID: "other" })
+    await flush()
+    expect(h.mouth.said.at(-1)).toBe("另一条。")
+    expect(h.replaying.at(-1)).toBe("msg_9")
+    await h.finish()
+    expect(h.controllable.at(-1)).toEqual({ readID: "r", paused: true })
+  })
+
+  test.each(["spoken", "stopped"])("can be gone on with after it was %s over", async (how) => {
+    const h = reading()
+    h.mouth.reached = PIECES[0]!.slice(0, 10)
+    if (how === "spoken") h.direct.began("over", h.clock.now())
+    else h.direct.stopReading()
+    await flush()
+    if (how === "spoken") {
+      h.direct.paused("over")
+      h.direct.heard("over", "等一下。")
+    }
+    h.clock.advance(SENTENCE.hold)
+    await flush()
+    expect(h.controllable.at(-1)).toEqual({ readID: "r", paused: true })
+    await h.move("toggle")
+    expect(h.mouth.said.at(-1)).toBe("还有一处样式。")
+  })
+
+  test("moves to the next section, and ends with the last", async () => {
+    const h = reading()
+    await h.move("next")
+    expect(h.mouth.said.at(-1)).toBe(PIECES[2])
+    await h.move("next")
+    expect(h.mouth.said.at(-1)).toBe(PIECES[3])
+    await h.move("next")
+    expect(h.mouth.busy).toBe(false)
+    expect(h.controllable.at(-1)).toBeUndefined()
+    expect(h.replaying.at(-1)).toBeUndefined()
+    expect(await h.move("toggle")).toBe(false)
+  })
+
+  test("goes back to the section before within 3 seconds of a section's start", async () => {
+    const h = reading()
+    await h.move("next")
+    h.clock.advance(2_999)
+    await h.move("previous")
+    expect(h.mouth.said.at(-1)).toBe(PIECES[0])
+  })
+
+  test("goes back to the start of its section after that, without counting a pause", async () => {
+    const h = reading()
+    await h.finish()
+    h.clock.advance(3_000)
+    await h.move("next")
+    h.clock.advance(1_000)
+    await h.move("toggle")
+    h.clock.advance(60_000)
+    await h.move("previous")
+    expect(h.mouth.said.at(-1)).toBe(PIECES[0])
+    h.clock.advance(3_000)
+    await h.move("previous")
+    expect(h.mouth.said.at(-1)).toBe(PIECES[0])
+    expect(h.mouth.said).toHaveLength(5)
+  })
+
+  test("goes on with the text it had, though the session has written more", async () => {
+    const h = await paused()
+    h.state.context = [{ id: "msg_1", type: "assistant", content: [{ type: "text", text: "改写过的回答。" }] }]
+    await h.move("toggle")
+    expect(h.mouth.said.at(-1)).toBe("还有一处样式。")
+  })
+
+  test("is gone on with by the voice the call has changed to", async () => {
+    const h = await paused()
+    h.direct.dropped()
+    const other = new FakeMouth()
+    h.direct.attach(other)
+    expect(other.said).toEqual([])
+    await h.move("toggle")
+    expect(other.said).toEqual(["还有一处样式。"])
+  })
+
+  test("goes on after a paragraph read by itself with the rest of its answer", async () => {
+    const h = harness()
+    await working(h)
+    const reply = "🔊 测试通过了。\n\n## 改动\n\n改了登录页。"
+    h.state.context = [{ id: "msg_2", type: "assistant", content: [{ type: "text", text: reply }] }]
+    h.session("ses_a").writes(reply)
+    await flush()
+    const { readID } = h.controllable.at(-1)!
+    h.direct.control(readID, "next")
+    await flush()
+    expect(h.mouth.said.at(-1)).toContain("改动")
+    expect(h.controllable.at(-1)).toEqual({ readID, paused: false })
+    h.direct.control(readID, "previous")
+    await flush()
+    expect(h.mouth.said.at(-1)).toContain("测试通过了。")
+  })
+})
+
+describe("pausing a reading whose next piece is made already", () => {
+  const PIECES = ["第一段说的是登录页。", "第二段说的是测试。", "第三段说的是文档。"]
+
+  test("takes both off the speaker, and makes them again when it goes on", async () => {
+    const h = onGrok()
+    h.direct.replay("ses_a", "msg_1", PIECES, { readID: "r" })
+    await h.run(1_000)
+    expect(h.asked).toEqual(PIECES.slice(0, 2))
+    h.direct.control("r", "toggle")
+    await h.run(10_000)
+    expect(h.speaker.playEnd).toBeLessThanOrEqual(h.clock.now() - 10_000)
+    expect(h.asked).toHaveLength(2)
+    h.direct.control("r", "toggle")
+    await h.run(6_000)
+    expect(h.asked.slice(2)).toEqual(PIECES)
+    expect(h.read.slice(-3)).toEqual(PIECES)
   })
 })

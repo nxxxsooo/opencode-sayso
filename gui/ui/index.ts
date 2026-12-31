@@ -5,7 +5,7 @@
 import ui from "@opencode/ui"
 
 import { audible, connecting, replying } from "../call/core"
-import type { CallState, Setup, Stage } from "../call/core"
+import type { CallState, Setup, Stage, ReadingMove } from "../call/core"
 import type { Settings, SettingsKey } from "../settings"
 import { FPS, PAIR_W, assistantPose, pair } from "./buddy"
 import type { Talk } from "./buddy"
@@ -13,6 +13,7 @@ import {
   LEFT_MS,
   SENT_MS,
   buttonView,
+  hasButton,
   lastMarked,
   moreMenu,
   reading,
@@ -23,16 +24,7 @@ import {
   stripView,
   transcriptItems,
 } from "./model"
-import type {
-  ButtonView,
-  CanCall,
-  MoreItem,
-  StripAction,
-  StripView,
-  TranscriptItem,
-  Translate,
-  VoiceCard,
-} from "./model"
+import type { CanCall, MoreItem, StripAction, StripView, TranscriptItem, Translate, VoiceCard } from "./model"
 import {
   busyFigure,
   buttonRow,
@@ -57,8 +49,8 @@ export interface ViewSource {
   /** The session on screen is on another server. */
   remote(): boolean
   canCall(): CanCall
-  /** What the composer's button does while a meeting is on. */
-  meeting(sessionID: string | undefined): ButtonView | undefined
+  /** A meeting is on, or on its way: the strip ends it. */
+  meeting(): boolean
   settings(): Settings
   /** A meeting can be had in the call's place. */
   switchable(): boolean
@@ -79,13 +71,13 @@ export interface ViewActions {
   hangUp(): void
   /** Ends the call and sits in on a meeting in its conversation. */
   switchToMeeting(): void
-  /** Ends the meeting that is on, with its minutes. */
-  endMeeting(): void
   toggleMute(): void
   /** The space bar went down on the strip. */
   talkKey(): void
   /** Stops what is being read. Without it the strip has no button for that. */
   stopReading?(): void
+  /** Pauses what is being read or goes on with it, or moves to another of its sections. */
+  control?(move: ReadingMove): void
   /** Reads an answer's passage again. Without it the menu does not offer that. */
   readAgain?(sessionID: string, messageID: string): void
   openTranscript(): void
@@ -219,11 +211,13 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     })
   }
 
+  const buttonShown = () => hasButton(source.state()) && !source.meeting()
+
   const openVoices = (triggerKey: string) => {
     actions.openSettings?.()
     voicePanel.refresh()
     // The strip's first row: the host does not find the slot's own root by its key.
-    const anchorKey = stripShown ? "opencode-sayso-head" : "opencode-sayso-call"
+    const anchorKey = stripShown ? "opencode-sayso-head" : buttonShown() ? "opencode-sayso-call" : triggerKey
     return Popover.Toggle({ id: VOICE_POPOVER, anchorKey, triggerKey, side: "top", align: "end", gap: 16, offset: 13 })
   }
 
@@ -257,53 +251,27 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
   }
 
   function button(view: View, props: { sessionId?: string }) {
-    const state = source.state()
-    const meeting = source.meeting(props.sessionId)
-    const shown = meeting ?? buttonView(state, source.canCall(), t)
-    const run = () => (meeting ? actions.endMeeting() : shown.kind === "idle" ? actions.toggle() : actions.hangUp())
+    const shown = buttonView(source.canCall(), t)
     return view.Memo(
       "opencode-sayso-button",
-      `${changed.Version()}:${shown.kind}:${shown.label}:${props.sessionId}`,
+      `${changed.Version()}:${shown.label}:${shown.disabled}:${props.sessionId}`,
       () => {
-        if (shown.kind === "connecting") {
-          return ui.box(
-            {
-              // Not the icon button's key: the host keeps a node it can match by key.
-              key: "opencode-sayso-call-busy",
-              w: 28,
-              h: 28,
-              radius: 6,
-              center: true,
-              hover: "surface-hover",
-              cursor: "pointer",
-              focusable: true,
-              role: "button",
-              label: shown.label,
-              help: shown.help,
-              helpSide: "top",
-              onPress: press(view, run),
-            },
-            [ui.loader({})],
-          )
-        }
         const icon = ui.iconButton({
           key: "opencode-sayso-call",
-          icon: shown.kind === "live" ? "stop" : "waveform",
+          icon: "waveform",
           label: shown.label,
-          help: shown.disabled ? undefined : shown.help,
+          help: shown.disabled ? undefined : shown.label,
           helpSide: "top",
           variant: "ghost-muted",
-          color: shown.kind === "live" ? "status-danger" : shown.disabled ? "icon-weaker" : undefined,
-          pressed: shown.kind === "live",
+          color: shown.disabled ? "icon-weaker" : undefined,
           disabled: shown.disabled,
-          onPress: press(view, run),
+          onPress: press(view, actions.toggle),
         })
         // A disabled control shows no tooltip of its own, and the reason has to be readable.
-        return shown.disabled ? ui.box({ help: shown.help, helpSide: "top" }, [icon]) : icon
+        return shown.disabled ? ui.box({ help: shown.label, helpSide: "top" }, [icon]) : icon
       },
     )
   }
-
   function characters(talk: Talk, label: string, help?: string) {
     look = talk
     const shapes = picture(talk)
@@ -380,6 +348,23 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
           raised: true,
           ink: "text-interactive",
         })
+      }
+      case "previous":
+      case "next":
+        return icon(
+          action,
+          t(action === "previous" ? "ui.previousSection" : "ui.nextSection"),
+          () => actions.control?.(action),
+          { focusReturn: "opencode-sayso-mute" },
+        )
+      case "pause": {
+        const paused = !!source.state().controls?.paused
+        return icon(
+          paused ? "play" : "pause",
+          t(paused ? "ui.resumeReading" : "ui.pauseReading"),
+          () => actions.control?.("toggle"),
+          { focusReturn: "opencode-sayso-mute" },
+        )
       }
       case "stop":
         // Gone when the reading ends: the focus, if it was here, moves to the button beside it.
@@ -696,6 +681,7 @@ export function createViews(ctx: WindowContext, source: ViewSource, actions: Vie
     strip,
     arm,
     transcript,
+    buttonShown,
     openVoices: () => openVoices("opencode-sayso-more"),
     dispose,
   }

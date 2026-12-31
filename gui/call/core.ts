@@ -21,6 +21,7 @@ import type {
   FollowUp,
   Location,
   Phase,
+  ReadingMove,
   Screen,
   ServerEvent,
   StartInput,
@@ -339,6 +340,10 @@ export class CallCore {
         return this.host.opened?.(event.sessionID, event.page)
       case "replaying":
         return this.set({ replaying: event.messageID })
+      case "controls": {
+        const { readID, paused } = event
+        return this.set({ controls: readID ? { readID, paused: !!paused } : undefined })
+      }
       case "control":
         // Said by voice. Only the button, or the key, unmutes.
         if (event.action === "mute" && !this.state.muted) this.toggleMute()
@@ -497,6 +502,13 @@ export class CallCore {
     if (!callID || !this.active) return false
     const answer = await this.host.rpc.replay?.(callID, sessionID, messageID, location).catch(() => undefined)
     return answer?.started ?? false
+  }
+
+  /** Pauses the call's reading or goes on with it, or moves to another of its sections. */
+  control(action: ReadingMove) {
+    const { callID, location, controls } = this.state
+    if (!callID || !controls) return
+    void this.host.rpc.control?.({ callID, readID: controls.readID, action }, location)?.catch(() => undefined)
   }
 
   toggleMute() {

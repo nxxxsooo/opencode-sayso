@@ -1,7 +1,7 @@
 /** What the strip says of a meeting, and which buttons it offers. */
 import { describe, expect, test } from "bun:test"
 
-import { meetingButton, meetingView, movingView, offerView } from "../gui/meeting"
+import { meetingView, movingView, offerView } from "../gui/meeting"
 import type { MeetingState } from "../src/shared/meeting"
 
 const t = (key: string) => key
@@ -73,14 +73,6 @@ describe("meeting strip", () => {
     const shown = view({ phase: "unfinished", detail: "Step interrupted" }, { sessionID: "ses_b" })
     expect(shown).toMatchObject({ title: "meeting.unfinishedElsewhere", important: false, actions: ["close"] })
     expect(shown.detail).toBeUndefined()
-  })
-
-  test("the composer's button ends the meeting, as it ends a call", () => {
-    expect(meetingButton(state(), "ses_a", t)).toMatchObject({ kind: "live", label: "meeting.action.end" })
-    expect(meetingButton(state(), "ses_b", t)).toMatchObject({ kind: "live", label: "meeting.endElsewhere" })
-    expect(meetingButton(state({ phase: "writing" }), "ses_a", t)).toMatchObject({ kind: "closing", disabled: true })
-    expect(meetingButton(state({ phase: "unfinished" }), "ses_a", t)).toBeUndefined()
-    expect(meetingButton(undefined, "ses_a", t)).toBeUndefined()
   })
 
   test("thinking and a button that brought nothing are said beside the clock", () => {

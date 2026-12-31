@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 
 import type { CallState, Entry, Stage } from "../../gui/call/core"
 import { MESSAGES, fill } from "../../gui/call/messages"
@@ -13,6 +13,7 @@ import {
   SENT_MS,
   activityText,
   buttonView,
+  hasButton,
   entryMenu,
   lastMarked,
   mineMenu,
@@ -140,21 +141,19 @@ describe("locales", () => {
   })
 })
 
-const button = (patch: Partial<CallState>, ok = true) =>
-  buttonView(state(patch), ok ? { ok: true } : { ok: false, reason: "Open a session" }, t)
+const button = (ok = true) => buttonView(ok ? { ok: true } : { ok: false, reason: "Open a session" }, t)
 
 describe("button", () => {
-  test("follows the call", () => {
-    expect(button({ phase: "idle" }).kind).toBe("idle")
-    expect(button({ phase: "error" }).kind).toBe("idle")
-    expect(button({ phase: "connecting" }).kind).toBe("connecting")
-    expect(button({ phase: "live" }).kind).toBe("live")
-    expect(button({ phase: "closing" })).toMatchObject({ kind: "closing", disabled: true })
+  test("is there to start a call, and gone while the strip can end one", () => {
+    for (const phase of ["idle", "error"] as const) expect(hasButton(state({ phase }))).toBe(true)
+    for (const phase of ["connecting", "live", "reconnecting", "reading", "closing"] as const)
+      expect(hasButton(state({ phase }))).toBe(false)
+    expect(button()).toEqual({ label: "Start voice call", disabled: false })
   })
 
   test("says why a call cannot start", () => {
-    expect(button({ phase: "idle" }, false)).toMatchObject({ kind: "unavailable", disabled: true })
-    expect(button({ phase: "idle" }, false).help).toContain("Open a session")
+    expect(button(false)).toMatchObject({ disabled: true })
+    expect(button(false).label).toContain("Open a session")
   })
 })
 
@@ -189,10 +188,6 @@ describe("strip", () => {
     expect(strip({ phase: "reconnecting", asking: "OpenCode" }, "connecting")?.title).toBe(
       "Waiting for microphone access",
     )
-    expect(button({ phase: "reconnecting" })).toMatchObject({
-      kind: "connecting",
-      label: "End the voice call",
-    })
     for (const catalog of Object.values(catalogs)) expect(catalog["ui.reconnecting"]).toBeTruthy()
   })
 
@@ -312,6 +307,22 @@ test("stop reading appears only while something is read", () => {
   expect(strip({}, "speaking")?.actions).not.toContain("stop")
 })
 
+test("a reading that can be controlled has its three buttons, unless a message is in the making", () => {
+  const can = { canStop: true }
+  const controls = { readID: "r", paused: true }
+  expect(strip({ controls }, "listening", can)?.actions).toEqual([
+    "more",
+    "previous",
+    "pause",
+    "next",
+    "mute",
+    "hangUp",
+  ])
+  const draft = { id: "d1", text: "跑测试。", state: "holding" as const }
+  expect(strip({ controls, draft }, "listening", can)?.actions).not.toContain("pause")
+  expect(strip({ controls }, "listening")?.actions).not.toContain("pause")
+})
+
 const reply = (messageId: string, text: string) => ({ role: "assistant", messageId, text })
 
 const ids = (can: Parameters<typeof moreMenu>[0]) => moreMenu(can, t).map((item) => item.id)
@@ -410,4 +421,37 @@ test("the passage to read mixes Chinese and English for whoever speaks them so",
 
 test("a voice that is read in can be read again, tried and removed", () => {
   expect(mineMenu(t).map((item) => item.id)).toEqual(["again", "try", "remove"])
+})
+
+const sections = (...titles: string[]) => ({ sections: titles.map((title, at) => ({ title, at, to: at })) })
+
+test("an answer's menu is named in every language, with its sections under their passage", async () => {
+  // Not followed by the type check: the file is written against the desktop app's own types.
+  const source: string = "../../gui/replay"
+  // The app's interface library, which that file imports, is not there to load.
+  mock.module("@opencode/ui", () => ({ default: {} }))
+  type Item = { title?: string; kind?: string; children?: Item[] }
+  const { choices } = (await import(source)) as {
+    choices(found: unknown, t: (key: string) => string): { items: Item[] }
+  }
+  const found = { passages: [sections("One."), sections("Two.", "Three.")], holding: [], next: { passage: 1, at: 0 } }
+  const shown = (items: Item[]): unknown[] =>
+    items.map((item) => (item.kind ? "-" : item.children ? [item.title, shown(item.children)] : item.title))
+  for (const catalog of Object.values(catalogs)) {
+    const [after, all, only, part] = ["ui.playAfter", "ui.playAll", "ui.playOnly", "ui.playPart"].map((key) => {
+      expect(catalog[key]).toBeTruthy()
+      return catalog[key]!
+    })
+    expect(shown(choices(found, (key) => catalog[key]!).items)).toEqual([
+      after,
+      all,
+      "-",
+      "One.",
+      ["Two.", ["Two.", "Three."]],
+      "-",
+      [only, ["One.", ["Two.", [part, "-", "Two.", "Three."]]]],
+    ])
+    for (const key of ["ui.readCopied", "ui.readCopiedOnly", "answerChanged", "nothingToRead", "notCopied"])
+      expect(catalog[key]).toBeTruthy()
+  }
 })

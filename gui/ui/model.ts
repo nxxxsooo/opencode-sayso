@@ -28,33 +28,17 @@ export interface VoiceCard {
 export const grokCards = (chosen: string, t: Translate): VoiceCard[] =>
   VOICES.map((id) => ({ id, name: voiceName(id), line: t(`ui.tone.${id}`), selected: id === chosen }))
 
-export type ButtonKind = "idle" | "connecting" | "live" | "closing" | "unavailable"
-
 export interface ButtonView {
-  kind: ButtonKind
   label: string
-  help: string
   disabled: boolean
 }
 
-const buttonState = (kind: ButtonKind, label: string, help = label, disabled = false): ButtonView => ({
-  kind,
-  label,
-  help,
-  disabled,
-})
+/** The composer's button starts a call. While one is on the strip ends it, and the button is not there. */
+export const hasButton = (state: CallState) => state.phase === "idle" || state.phase === "error"
 
-export function buttonView(state: CallState, can: CanCall, t: Translate) {
-  // A call that is connecting again is a call: the button ends it, it does not cancel a start.
-  if (state.phase === "connecting") return buttonState("connecting", t("ui.cancelConnecting"))
-  if (state.phase === "reconnecting") return buttonState("connecting", t("ui.hangUpHelp"))
-  if (audible(state)) return buttonState("live", t("ui.hangUpHelp"))
-  if (state.phase === "closing") return buttonState("closing", t("ui.ending"), t("ui.ending"), true)
-  if (!can.ok) {
-    const label = t("ui.unavailable", { reason: can.reason })
-    return buttonState("unavailable", label, label, true)
-  }
-  return buttonState("idle", t("ui.start"))
+export function buttonView(can: CanCall, t: Translate): ButtonView {
+  if (!can.ok) return { label: t("ui.unavailable", { reason: can.reason }), disabled: true }
+  return { label: t("ui.start"), disabled: false }
 }
 
 /** The server's activity labels (`toolLabel` and the start and thinking of a run), by catalog key. */
@@ -86,6 +70,9 @@ export type StripAction =
   | "send"
   | "discard"
   | "stop"
+  | "previous"
+  | "pause"
+  | "next"
   | "mute"
   | "more"
   | "transcript"
@@ -228,7 +215,9 @@ export function stripView(input: StripInput): StripView | null {
   const beingRead = stage === "speaking" || !!state.replaying
   const stop: StripAction[] = beingRead && input.canStop ? ["stop"] : []
   // The menu is leftmost, so that it is never between two of the call's controls, and the last two keep their places.
-  const actions: StripAction[] = ["more", ...stop, "mute", "hangUp"]
+  // A message in the making has the room: its words are what there is to see.
+  const moves: StripAction[] = state.controls && !state.draft && input.canStop ? ["previous", "pause", "next"] : []
+  const actions: StripAction[] = ["more", ...moves, ...stop, "mute", "hangUp"]
   if (state.noInput !== undefined && !state.muted) {
     return view({
       tone: "warning",

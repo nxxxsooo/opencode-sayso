@@ -12,6 +12,13 @@
  * A text is spoken once, to the end, unless the user speaks over it; then it stops and the
  * rest is not said. When the connection drops, what had arrived goes on playing and a text
  * that had not all arrived is reported lost, for whoever asked to say again on the next one.
+ *
+ * One text is asked for at a time. Once all of its sound is here, one more may be: it is made
+ * while the first is heard, and its sound goes to the speaker as that one ends.
+ *
+ * Grok speaks the texts it is given one after another, also those it was told to stop. So a
+ * text is waited for while any response shows signs of life, and is asked for again only
+ * after quiet with no response that may be it.
  */
 import { systemClock, type Clock } from "./clock"
 import { SAMPLE_RATE, type GrokEvent } from "./realtime"
@@ -63,8 +70,15 @@ export const WIRE = {
    * It comes at that moment or up to half a second later; the first response in this time is it.
    */
   answer: 2_000,
-  /** How long a text has to start being spoken before it is asked for again, once. */
+  /**
+   * After this long with no sign of any response, a text that none has been taken for is
+   * asked for again, once; after as long again it is given up.
+   */
   start: 5_000,
+  /** The longest a text is waited for while there are signs of life, until its words show it. */
+  late: 25_000,
+  /** How long before the sound ahead of it ends a text's sound goes to the speaker. */
+  lead: 300,
   /** How long a text that is being spoken may bring nothing new before it is given up on. */
   stall: 15_000,
 }
@@ -92,7 +106,7 @@ interface Saying {
   id?: string
   /** That response's words have shown it to be this text. */
   ours: boolean
-  /** Its sound, until then. */
+  /** Its sound, until then and until its turn at the speaker. */
   held: Uint8Array[]
   /** Its words as they have arrived. */
   soFar: string
@@ -108,14 +122,29 @@ interface Saying {
   /** It is not asked for yet: an answer of Grok's own is due first. */
   waiting?: boolean
   asked: number
+  /** When it was given to be said. */
+  given: number
+  /** The text still at the speaker that it is to be heard after. */
+  after?: Saying
+  arrived?: () => void
+  silence?: number
+  /** The voice broke off part way through it. */
+  short?: boolean
   settle(spoken: Spoken): void
   cancelStart?: () => void
+  cancelLate?: () => void
+  cancelTurn?: () => void
   cancelStall?: () => void
   cancelHeard?: () => void
 }
 
 export class Wire implements Mouth {
+  /** The text given last: being made, or all here and still to be heard. */
   private saying: Saying | undefined
+  /** The one heard before it, whose sound is all here and still at the speaker. */
+  private before: Saying | undefined
+  /** Responses that were stopped as their text was, which Grok may go on making. */
+  private readonly stopped = new Set<string>()
   /** Responses that are not to be heard: Grok's own answers, and what was cut short. */
   private readonly unwanted = new Set<string>()
   /** When Grok took in each stretch of speech whose answer has not shown up yet. */
@@ -185,6 +214,8 @@ export class Wire implements Mouth {
   handle(event: GrokEvent) {
     if (this.closed) return
     const now = this.clock.now()
+    if (/^(response-|assistant-delta$|audio$)/.test(event.kind))
+      this.awaitOn((event as { responseID: string }).responseID)
     switch (event.kind) {
       case "speech-started": {
         // Grok reports speech late; the position in the microphone stream says when it began.
@@ -250,14 +281,18 @@ export class Wire implements Mouth {
     }
   }
 
-  say(text: string, voice?: string, began?: () => void): Promise<Spoken> {
-    if (this.saying) throw new Error("The mouth says one text at a time")
+  say(text: string, voice?: string, began?: () => void, arrived?: () => void): Promise<Spoken> {
+    const before = this.saying
+    if (before && (!before.complete || before.after || this.before))
+      throw new Error("The mouth says one text at a time")
     if (this.closed) return Promise.resolve({ how: "lost", text: "" })
     return new Promise((resolve) => {
       const saying: Saying = {
         text,
         voice,
         began,
+        arrived,
+        given: this.clock.now(),
         ours: false,
         held: [],
         soFar: "",
@@ -267,8 +302,24 @@ export class Wire implements Mouth {
         settle: resolve,
       }
       this.saying = saying
+      if (before) {
+        this.before = before
+        saying.after = before
+        const wait = Math.max(0, (before.end ?? this.clock.now()) - WIRE.lead - this.clock.now())
+        saying.cancelTurn = this.clock.after(wait, () => this.turn(saying))
+      }
       this.ask(saying)
     })
+  }
+
+  drop() {
+    const saying = this.saying
+    if (!saying?.after) return false
+    if (saying.id && !saying.complete && !this.closed) this.abandon(saying.id)
+    this.settle(saying, { how: "lost", text: "" })
+    this.saying = this.before
+    this.before = undefined
+    return true
   }
 
   hush() {
@@ -288,6 +339,7 @@ export class Wire implements Mouth {
     const saying = this.saying
     if (!saying) return
     saying.cancelStart?.()
+    saying.cancelLate?.()
     saying.cancelStall?.()
     if (saying.complete) return
     const text = saying.ours ? saying.soFar : ""
@@ -315,16 +367,9 @@ export class Wire implements Mouth {
       return
     }
     saying.asked++
-    saying.cancelStart?.()
-    saying.cancelStart = this.clock.after(WIRE.start, () => {
-      if (this.saying !== saying || saying.ours) return
-      if (saying.id) this.refuse(saying.id)
-      saying.id = undefined
-      saying.held = []
-      saying.soFar = ""
-      if (saying.asked < 2) return this.ask(saying)
-      this.settle(saying, { how: "lost", text: "" })
-    })
+    this.expect(saying)
+    // The local voice says for itself when it cannot, and may have a model to load first.
+    if (saying.asked === 1 && !this.io.local) this.limit(saying)
     // No response.create: the text is the turn.
     this.io.send({
       type: "conversation.item.create",
@@ -334,6 +379,46 @@ export class Wire implements Mouth {
         content: [{ type: "output_text", text: saying.text, ...(saying.voice ? { voice: saying.voice } : {}) }],
       },
     })
+  }
+
+  /** Starts over the quiet after which a text with no response is asked for again. */
+  private expect(saying: Saying) {
+    saying.cancelStart?.()
+    saying.cancelStart = this.clock.after(WIRE.start, () => {
+      // A response that may be it is still coming: it is not asked for again.
+      if (this.saying !== saying || saying.ours || saying.id !== undefined || this.again !== undefined) return
+      if (saying.asked < 2) return this.ask(saying)
+      this.giveUp(saying)
+    })
+  }
+
+  /** A response has shown a sign of life. */
+  private awaitOn(id: string) {
+    const saying = this.saying
+    if (!saying?.asked || saying.ours || saying.waiting) return
+    this.expect(saying)
+    // Grok is still speaking what was stopped: the time that takes is not this text's.
+    if (this.stopped.has(id) && !this.io.local) this.limit(saying)
+  }
+
+  /** The longest a text is waited for. */
+  private limit(saying: Saying) {
+    saying.cancelLate?.()
+    saying.cancelLate = this.clock.after(WIRE.late, () => {
+      if (this.saying === saying && !saying.ours) this.giveUp(saying)
+    })
+  }
+
+  private giveUp(saying: Saying) {
+    if (saying.id) this.refuse(saying.id)
+    this.settle(saying, { how: "lost", text: "", unanswered: true })
+  }
+
+  /** Refuses the response of a text that is not wanted any more. */
+  private abandon(id: string) {
+    this.stopped.add(id)
+    if (this.stopped.size > UNWANTED_KEPT) this.stopped.delete(this.stopped.values().next().value as string)
+    this.refuse(id)
   }
 
   /** Stops a response and makes sure nothing more of it is played. */
@@ -380,7 +465,8 @@ export class Wire implements Mouth {
       }
       saying.ours = true
       saying.cancelStart?.()
-      for (const pcm of saying.held.splice(0)) this.play(saying, pcm)
+      saying.cancelLate?.()
+      if (!saying.after) this.flush(saying)
       return
     }
     if (this.stray?.id !== id) return
@@ -395,11 +481,30 @@ export class Wire implements Mouth {
     if (!saying || saying.id !== id || this.unwanted.has(id)) return
     const pcm = Buffer.from(audio, "base64")
     if (!pcm.length) return
-    if (!saying.ours) {
+    if (!saying.ours || saying.after) {
       saying.held.push(pcm)
+      if (saying.ours) this.alive(saying)
       return
     }
     this.play(saying, pcm)
+  }
+
+  private flush(saying: Saying) {
+    for (const pcm of saying.held.splice(0)) this.play(saying, pcm)
+  }
+
+  /** The text ahead of this one is at its end: this one's sound goes to the speaker. */
+  private turn(saying: Saying) {
+    const before = saying.after!
+    saying.after = undefined
+    const cut = this.speaker.cut
+    // Silenced meanwhile, by a connection that came after this one.
+    if (cut !== undefined && cut >= (before.start ?? cut)) {
+      if (saying.id && !saying.complete && !this.closed) this.abandon(saying.id)
+      return this.settle(saying, { how: "lost", text: "" })
+    }
+    if (saying.ours) this.flush(saying)
+    if (saying.complete) this.finish(saying)
   }
 
   private play(saying: Saying, pcm: Uint8Array) {
@@ -412,6 +517,7 @@ export class Wire implements Mouth {
     // The helper plays audio in the order it arrives, so each piece starts where the last ends.
     const start = Math.max(this.clock.now(), this.speaker.playEnd)
     if (saying.start === undefined) saying.began?.()
+    saying.silence ??= start - Math.max(saying.given, this.speaker.playEnd)
     saying.start ??= start
     saying.end = start + pcm.length / BYTES_PER_MS
     this.speaker.playEnd = saying.end
@@ -433,6 +539,7 @@ export class Wire implements Mouth {
   private done(id: string, status: string) {
     this.rewind?.answered(id)
     const saying = this.saying
+    this.stopped.delete(id)
     if (this.again === id) {
       this.again = undefined
       if (saying && saying.id === undefined) this.ask(saying)
@@ -455,8 +562,15 @@ export class Wire implements Mouth {
       return this.settle(saying, sounded ? { how: "cut", text: this.heardOf(saying, now) } : { how: "lost", text: "" })
     }
     saying.complete = true
+    saying.short = short
     saying.cancelStall?.()
     this.io.arrived?.()
+    // One still held back is finished when its turn comes.
+    if (!saying.after) this.finish(saying)
+  }
+
+  /** All its sound has arrived and gone to the speaker: it is heard when that has played it. */
+  private finish(saying: Saying) {
     // Not a sound of it reached the speaker.
     if (saying.dropped && saying.end === undefined) return this.settle(saying, { how: "lost", text: "" })
     const end = saying.end ?? this.clock.now()
@@ -467,28 +581,32 @@ export class Wire implements Mouth {
         return this.settle(saying, { how: "cut", text: this.heardOf(saying, cut) })
       // With a piece of it missing it is still to be said, and nothing was asked.
       if (saying.dropped) return this.settle(saying, { how: "lost", text: "" })
-      if (short) return this.settle(saying, { how: "cut", text: saying.soFar, short })
+      if (saying.short) return this.settle(saying, { how: "cut", text: saying.soFar, short: true })
       this.settle(saying, { how: "heard", text: saying.text, ms: saying.ms })
     })
+    if (saying.end !== undefined && !saying.dropped && !saying.short) saying.arrived?.()
   }
 
   /**
-   * Silences the speaker and ends the text that was being said. Stopped before a sound of it
-   * was heard, it was not said at all and is reported lost, for whoever asked to say afterwards.
+   * Silences the speaker and ends the texts that were being said. One stopped before a sound of
+   * it was heard was not said at all and is reported lost, for whoever asked to say afterwards.
    */
   private stop() {
     const now = this.clock.now()
+    const before = this.before
     const saying = this.saying
     if (this.speaker.playEnd > now) {
       this.io.clear()
       this.speaker.playEnd = now
       this.speaker.cut = now
     }
-    if (!saying) return
-    const sounded = saying.start !== undefined && now > saying.start
-    // A connection that is gone has nobody left to tell.
-    if (saying.id && !this.closed) this.refuse(saying.id)
-    this.settle(saying, sounded ? { how: "cut", text: this.heardOf(saying, now) } : { how: "lost", text: "" })
+    for (const each of [before, saying]) {
+      if (!each) continue
+      const sounded = each.start !== undefined && now > each.start
+      // A connection that is gone has nobody left to tell.
+      if (each === saying && each.id && !this.closed) this.abandon(each.id)
+      this.settle(each, sounded ? { how: "cut", text: this.heardOf(each, now) } : { how: "lost", text: "" })
+    }
   }
 
   /** What of the text had reached the user's ears at `now`. */
@@ -501,9 +619,15 @@ export class Wire implements Mouth {
 
   private settle(saying: Saying, spoken: Spoken) {
     saying.cancelStart?.()
+    saying.cancelLate?.()
     saying.cancelStall?.()
     saying.cancelHeard?.()
-    if (this.saying === saying) this.saying = undefined
-    saying.settle(spoken)
+    saying.cancelTurn?.()
+    if (this.saying === saying) {
+      this.saying = undefined
+      this.again = undefined
+    }
+    if (this.before === saying) this.before = undefined
+    saying.settle(saying.silence === undefined ? spoken : { ...spoken, silence: saying.silence })
   }
 }

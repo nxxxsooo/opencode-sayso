@@ -10,6 +10,8 @@ import {
   type Location,
   type ReadAnswer,
   type ReadingEvent,
+  type ReadingMove,
+  type ReadPart,
 } from "./core"
 import type { HelperLink } from "./helper"
 
@@ -20,6 +22,8 @@ export class Player {
   private helper: HelperLink | undefined
   /** The reading with no call on that is under way. */
   private current: { messageID: string; location: Location; readID: string } | undefined
+  /** The last reading with no call on that was stopped or paused before its end. */
+  private held: (NonNullable<Player["current"]> & { paused: boolean }) | undefined
   /** The voice being tried; with `callID`, the call is saying it. */
   private sample:
     | { voice: string; readID: string; location: Location | undefined; callID?: string; sounding: boolean }
@@ -62,7 +66,15 @@ export class Player {
 
   /** The message being read, in a call or not. */
   get playing() {
-    return this.core.active ? this.core.state.replaying : this.current?.messageID
+    if (this.core.active) return this.core.state.replaying
+    return this.current?.messageID ?? (this.held?.paused ? this.held.messageID : undefined)
+  }
+
+  /** The reading that can be paused, gone on with and moved in; in a call it may be of no known message. */
+  get reading(): { messageID?: string; readID: string; paused: boolean } | undefined {
+    if (this.core.active) return this.core.state.controls
+    if (this.current) return { messageID: this.current.messageID, readID: this.current.readID, paused: false }
+    return this.held && { messageID: this.held.messageID, readID: this.held.readID, paused: true }
   }
 
   /** The voice being tried, and whether it can be heard yet. */
@@ -80,13 +92,18 @@ export class Player {
     for (const listener of this.listeners) listener()
   }
 
-  /** Reads this answer, or one passage of it, or stops when the answer is the one being read. */
-  async toggle(sessionID: string, messageID: string, location: Location, passage?: number) {
+  /**
+   * Reads this answer, or a part of it. With no part named it stops when the answer is the one
+   * being read.
+   */
+  async toggle(sessionID: string, messageID: string, location: Location, part?: ReadPart) {
     const was = this.playing
     this.stop()
     await this.endReading()
-    if (this.core.active) return this.inCall(sessionID, messageID, was === messageID, passage)
-    if (was === messageID) return
+    const again = was === messageID && !part
+    if (this.core.active) return this.inCall(sessionID, messageID, again, part)
+    if (again) return
+    if (this.held?.messageID === messageID) this.held = undefined
     if (this.host.meeting?.()) return this.complain(this.host.text("inMeeting"))
     const current: NonNullable<Player["current"]> = { messageID, location, readID: newReadID() }
     this.current = current
@@ -96,7 +113,7 @@ export class Player {
         {
           sessionID,
           messageID,
-          passage,
+          ...part,
           readID: current.readID,
           speed: this.host.speed?.(),
           engine: this.host.engine?.(),
@@ -127,6 +144,45 @@ export class Player {
     this.sample = undefined
     this.refused(answer)
     this.changed()
+  }
+
+  /** Pauses the reading or goes on with it, or moves to another of its sections. */
+  async control(action: ReadingMove) {
+    if (this.core.active) return this.core.control(action)
+    const mine = this.current ?? this.held
+    if (!mine) return
+    if (action === "toggle" && this.current) {
+      this.stop()
+      if (this.held) this.held.paused = true
+      return this.changed()
+    }
+    if (this.host.meeting?.()) return this.complain(this.host.text("inMeeting"))
+    const { messageID, location } = mine
+    const next: NonNullable<Player["current"]> = { messageID, location, readID: newReadID() }
+    // The server is not told to stop: it takes the place from what it is reading.
+    this.sample = undefined
+    this.kill()
+    this.held = undefined
+    this.current = next
+    this.changed()
+    await this.aloud(next, location, () =>
+      this.host.rpc.control?.(
+        {
+          readID: mine.readID,
+          action,
+          next: next.readID,
+          speed: this.host.speed?.(),
+          engine: this.host.engine?.(),
+        },
+        location,
+      ),
+    )
+  }
+
+  private kill() {
+    const helper = this.helper
+    this.helper = undefined
+    helper?.kill()
   }
 
   /** A call that was hung up is only finishing a reading: whatever is asked for now ends it. */
@@ -161,6 +217,11 @@ export class Player {
       ])
       // Stopped while the server was being asked, which the stop told it.
       if (!wanted()) return
+      if (answer?.ended) {
+        this.current = undefined
+        this.kill()
+        return this.changed()
+      }
       if (!answer?.started || !answer.url || !answer.token) {
         this.stop()
         return this.refused(answer)
@@ -184,14 +245,14 @@ export class Player {
     if (callID) void this.host.rpc.unread?.(callID, location, readID)?.catch(() => undefined)
   }
 
-  private async inCall(sessionID: string, messageID: string, stop: boolean, passage?: number) {
+  private async inCall(sessionID: string, messageID: string, stop: boolean, part?: ReadPart) {
     const { callID, location } = this.core.state
     if (!callID) return
     if (stop) return this.stopReading(this.asked?.messageID === messageID ? this.asked.readID : undefined)
     const asked = { messageID, readID: newReadID() }
     this.asked = asked
     const answer = await this.host.rpc
-      .read?.({ callID, sessionID, messageID, passage, readID: asked.readID }, location)
+      .read?.({ callID, sessionID, messageID, ...part, readID: asked.readID }, location)
       .catch(() => undefined)
     // One asked for since, or stopped, says nothing of itself.
     if (!answer?.started && this.asked === asked) this.refused(answer)
@@ -206,18 +267,19 @@ export class Player {
   stop() {
     const current = this.current
     const sample = this.sample
-    const helper = this.helper
+    const paused = this.held?.paused
     this.current = undefined
     this.sample = undefined
-    this.helper = undefined
-    helper?.kill()
+    this.kill()
+    if (current) this.held = { ...current, paused: false }
+    else if (paused) this.held!.paused = false
     for (const each of [current, sample]) {
       if (!each) continue
       // The server part that reads is the one of the directory it was asked in.
       const callID = each === sample ? sample.callID : undefined
       void this.host.rpc.unread?.(callID, each.location, each.readID)?.catch(() => undefined)
     }
-    if (current || sample) this.changed()
+    if (current || sample || paused) this.changed()
   }
 
   private onReading(event: ReadingEvent) {
@@ -231,7 +293,11 @@ export class Player {
     }
     // Over at the server: nothing is left to tell it.
     if (sample) this.sample = undefined
-    else this.current = undefined
+    else {
+      // Stopped there, as when a call starts, it can be gone on with.
+      if (event.state === "stopped") this.held = { ...this.current!, paused: false }
+      this.current = undefined
+    }
     // A call says its own: the helper here is that of a reading with none on.
     if (!sample?.callID) {
       const helper = this.helper

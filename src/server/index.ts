@@ -10,7 +10,7 @@ import { findHelper } from "../tui/helper"
 import { connectionList, resolveAuth } from "./auth"
 import { silero } from "./detector"
 import { SENTENCE, type Screen } from "./direct"
-import { DIRECT_INSTRUCTIONS, openDirect } from "./directcall"
+import { DIRECT_INSTRUCTIONS, openDirect, type DirectCall } from "./directcall"
 import { callOn, callsIn, Ears, stopReadings } from "./ears"
 import { ELEVENLABS, addIntegration } from "./elevenlabs"
 import { gated } from "./gate"
@@ -41,7 +41,7 @@ import {
   redact,
   type Upstream,
 } from "./realtime"
-import { passageOf, passagesOf, readingOf } from "./replay"
+import { passageOf, passagesOf, readingOf, sourcesOf } from "./replay"
 import { systemChinese } from "./system"
 import { systemSpeaker } from "./system-voice"
 import { detectorState, playEntry, statesOf, testEntry } from "./trial"
@@ -92,7 +92,8 @@ interface Call {
   keyed?(open: boolean, tap?: boolean, stops?: boolean): void
   muted?(muted: boolean): void
   wait?(hold: number): void
-  replay?(sessionID: string, messageID: string, pieces: readonly string[]): void
+  replay?: DirectCall["replay"]
+  control?: DirectCall["control"]
   stopReading?(): void
   /** Hangs up, and reads a passage under way to its end. False where the call is over already. */
   hangUp?(): boolean
@@ -204,7 +205,10 @@ export default Plugin.define({
     // know about it rides in the message's metadata and is added here, for the model only.
     const expanding = await ctx.session.hook("context", (input) => expand(input.messages))
 
-    const reader = new Reader((state) => void registration.events.emit("reading", state))
+    const reader = new Reader(
+      (state) => void registration.events.emit("reading", state),
+      () => (options.log === false ? undefined : new CallLog(`read-${crypto.randomUUID()}`)),
+    )
     const ears = new Ears({ directory: stateDirectory() })
     /** "Only my voice" as the settings page is told of it. */
     const mineState = async () => ({
@@ -221,6 +225,18 @@ export default Plugin.define({
       emit: (state) => void registration.events.emit("meeting", state),
       log: (entry) => meetingLog?.write(entry),
     })
+    /** What reads with no call on: by the engine a call would be on. Nothing where nothing can. */
+    const aloud = async (engine?: string, speed?: number) => {
+      const { lists } = await loadLists(ctx, options)
+      const on = lists.engines.find((each) => each.id === engine) ?? lists.engines.find((each) => each.enabled)
+      const cloud = on?.kind === "grok" ? grokSpeaker(ctx, on, speed ?? 1) : undefined
+      const speech = chosen(lists.speech)
+      const system = lists.systemVoice === false ? undefined : systemSpeaker()
+      if (!cloud && !speech && !system) return
+      const own = () => (speech ? [speakerAmong(ctx, lists, speech.id!)] : [])
+      const speakers = () => [...own(), ...(system ? [system] : [])]
+      return { key: JSON.stringify([speech, !!system]), speakers, speed: speed ?? 1, cloud }
+    }
     const registration = await ctx.rpc.register(SaySo, {
       status: async (input) => {
         const { lists, problem: unread } = await loadLists(ctx, options, input.names)
@@ -1004,35 +1020,41 @@ export default Plugin.define({
         return { started: true }
       },
 
-      passages: ({ sessionID, messageID }) => passagesOf(ctx, sessionID, messageID),
+      passages: async ({ sessionID, messageID, copied }) =>
+        copied
+          ? { passages: [], holding: [], answers: await sourcesOf(ctx, sessionID) }
+          : passagesOf(ctx, sessionID, messageID ?? ""),
 
-      read: async ({ callID, sessionID, messageID, passage, readID, speed, engine }) => {
+      read: async ({ callID, sessionID, messageID, from, to, revision, readID, speed, engine }) => {
         // The reading asked for last is the one wanted, however long an earlier one is looked for.
         wanted = readID
         const call = callID && active?.callID === callID ? active : undefined
         if (callID && !call?.replay) return { started: false }
-        const read = await readingOf(ctx, sessionID, messageID, passage)
+        const read = await readingOf(ctx, sessionID, messageID, { from, to, revision })
         if (meetingOn()) return { started: false, code: "inMeeting" as const }
-        if (!read.length) return { started: false, reason: "There is nothing in it to read aloud." }
+        if (!read) return { started: false, code: "answerChanged" as const }
+        if (read.from >= read.pieces.length) return { started: false, code: "nothingToRead" as const }
         // In a call it goes to the call's own voice.
         if (call) {
           if (active !== call || wanted !== readID || call.winding) return { started: false }
           sounding = readID
-          call.replay!(sessionID, messageID, read)
+          call.replay!(sessionID, messageID, read.pieces, { sections: read.sections, from: read.from, readID })
           return { started: true }
         }
-        const { lists } = await loadLists(ctx, options)
-        // Read by the engine a call would be on.
-        const on = lists.engines.find((each) => each.id === engine) ?? lists.engines.find((each) => each.enabled)
-        const cloud = on?.kind === "grok" ? grokSpeaker(ctx, on, speed ?? 1) : undefined
-        const speech = chosen(lists.speech)
-        const system = lists.systemVoice === false ? undefined : systemSpeaker()
-        if (!cloud && !speech && !system) return { started: false, code: "readUnavailable" as const }
-        const own = () => (speech ? [speakerAmong(ctx, lists, speech.id!)] : [])
-        const speakers = () => [...own(), ...(system ? [system] : [])]
+        const how = await aloud(engine, speed)
+        if (!how) return { started: false, code: "readUnavailable" as const }
         if (wanted !== readID) return { started: false }
         sounding = readID
-        const link = reader.start(read, JSON.stringify([speech, !!system]), speakers, speed, readID, cloud)
+        const link = reader.start(
+          read.pieces,
+          how.key,
+          how.speakers,
+          how.speed,
+          readID,
+          how.cloud,
+          read.sections,
+          read.from,
+        )
         return { started: true, ...link }
       },
 
@@ -1070,6 +1092,20 @@ export default Plugin.define({
         } else if (readID !== undefined && readID === trying) call.stopPreview?.(readID)
         else if (reading) call.stopReading?.()
         return {}
+      },
+
+      control: async ({ callID, readID, action, next, speed, engine }) => {
+        if (callID) {
+          const call = active?.callID === callID ? active : undefined
+          return { started: !!call?.control?.(readID, action) }
+        }
+        if (meetingOn()) return { started: false, code: "inMeeting" as const }
+        const how = await aloud(engine, speed)
+        if (!how) return { started: false, code: "readUnavailable" as const }
+        const link = reader.control(readID, action, next ?? crypto.randomUUID(), how)
+        if (!link || "ended" in link) return { started: false, ended: true }
+        wanted = sounding = link.readID
+        return { started: true, ...link }
       },
 
       alive: async (input) => {

@@ -163,39 +163,69 @@ message sent to your session and every passage read to you. It does not open by 
 ### In the desktop app
 
 Press the waveform button in the composer's toolbar, run `/voice`, or press <kbd>⌘</kbd><kbd>⌥</kbd><kbd>V</kbd>
-(<kbd>ctrl</kbd>+<kbd>alt</kbd>+<kbd>V</kbd> elsewhere). A strip above the composer shows two characters talking to each
+(<kbd>ctrl</kbd>+<kbd>alt</kbd>+<kbd>V</kbd> elsewhere). The button is gone while the call is on: you hang up on the strip. A strip above the composer shows two characters talking to each
 other: the assistant in orange and, facing it, you, in indigo (lime on a dark theme). Whoever speaks moves their mouth
 with their own level, the assistant's looks about while the session works, and yours closes its eyes while you are
 muted. Beside them is the text of the moment: what you are saying (the newest words stay in sight), the passage being read,
 what the session is doing.
 A state is written out only where the characters and buttons cannot tell it (connecting, a permission to answer, words held back, an
 error and the like); otherwise it is the characters' tooltip. The buttons are icons: three dots, the microphone (mute)
-and a red hang up, with a stop left of the microphone while something is being read. The three dots open a menu with
+and a red hang up, with previous, pause and next and a stop left of the microphone while something is being read. The three dots open a menu with
 Read again, the voice panel, the transcript and the settings. While your words are on their way the strip has a raised
 button that sends them now, with the seconds left on it where they are known, and one that discards them.
 The transcript is a panel you open from that menu or with `/voice-panel`; it never opens by itself.
 
-| Command          | Key                                              | What it does                             |
-| ---------------- | ------------------------------------------------ | ---------------------------------------- |
-| `/voice`         | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>V</kbd>             | Start or end a call                      |
-| `/voice-mute`    | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>V</kbd> | Tap: mute or unmute. Hold: see below     |
-| `/voice-panel`   |                                                  | Show or hide the transcript panel        |
-| `/voice-send`    |                                                  | Send what you said now, without the wait |
-| `/voice-discard` |                                                  | Drop what you said instead of sending it |
-| `/voice-stop`    |                                                  | End the call                             |
-| `/voice-pick`    |                                                  | Choose the voice (`/voice-pick eve`)     |
+| Command           | Key                                              | What it does                             |
+| ----------------- | ------------------------------------------------ | ---------------------------------------- |
+| `/voice`          | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>V</kbd>             | Start or end a call                      |
+| `/voice-mute`     | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>V</kbd> | Tap: mute or unmute. Hold: see below     |
+| `/voice-panel`    |                                                  | Show or hide the transcript panel        |
+| `/voice-send`     |                                                  | Send what you said now, without the wait |
+| `/voice-discard`  |                                                  | Drop what you said instead of sending it |
+| `/voice-pause`    | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>K</kbd>             | Pause what is being read, or go on       |
+| `/voice-previous` | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>,</kbd>             | Previous section of the reading          |
+| `/voice-next`     | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>.</kbd>             | Next section of the reading              |
+| `/voice-stop`     |                                                  | End the call                             |
+| `/voice-pick`     |                                                  | Choose the voice (`/voice-pick eve`)     |
 
 - **Play any answer** (desktop app). Every answer has a play button at the right end of the row under it, and the same
   in the message's menu, with a call on or without. (The app gives plugins no place in that row: the button is drawn
   onto it by spacing measured on OpenCode 2.6.7 and 2.7.0; a newer version gets the last of these, an older one has
-  the button just under the row.) Where tool calls part an answer into passages, the button opens a menu: Play all, or
-  one passage, named by its first words. In the menu of one step of an answer, Play reads that step's passage. It reads the answer's prose, and tables row by row, and skips code, diagrams, link addresses, paths and tool output; a paragraph marked 🔊 is read
+  the button just under the row.)
+  It reads the answer's prose, and tables row by row, and skips code blocks, diagrams and tool output. A file or a path
+  in a sentence is said by its last part, an address by its site, and a long command as "the code". A paragraph marked
+  🔊 is read
   once. With no call it is read by the engine a call would be on, without a microphone or recognition. With Grok that is the
   voice chosen on its card at the speed set, over xAI's text-to-speech (US$15 per million characters, so about two cents
   for a long answer); where Grok cannot be reached the local or system voice reads, and you are told. With the local
   engine it uses the speech list, and the speech service stops about a minute after the last reading. In a call it goes to the call's voice.
   An answer it cuts short is read after it. The same button, or the strip's stop, ends the playing; so does another
   button, starting a call, or speaking.
+- **Start anywhere** (desktop app). Where there is a choice, the play button opens a menu: **Go on after the 🔊
+  paragraph** where more follows it, **Play all**, then the answer's sections by their first words: its headings, and
+  before them its paragraphs, a list or a table as one. A section is read from there to the end of the answer, or by
+  itself under **Play one section only**. Where tool calls part an answer into passages, their sections are under
+  them, and long menus are grouped. In the menu of one step of an answer, Play reads that step's passage.
+- **Pause and move** (with a call on or without). While an answer is read or paused there are three buttons:
+  previous section, pause or go on, next section; on the call strip, or with no call beside the answer's play button.
+  The play button still stops.
+  - Pause is silent at once, and going on starts with the sentence that was cut. In a call there is no time limit; with
+    no call the voice is let go after 10 minutes, and going on asks for it again from that place.
+  - Sections are those of the play button's menu. Previous goes to the start of the section, or within 3 seconds of its
+    start to the one before. Next after the last section ends the reading. Next on a 🔊 paragraph the call read by
+    itself goes on with the answer after it.
+  - While a call's reading is paused, no other answer starts to be read; permission requests are still spoken. Your
+    next message, or the play button of an answer, ends the hold.
+  - A reading you spoke over or stopped can be gone on with the same way, until another is paused or stopped.
+  - The terminal has `/voice-pause`, `/voice-previous` and `/voice-next` for a call's reading.
+- **Read what you copied** (desktop app). The app tells a plugin nothing of the selected text, so copy it first. Then
+  choose **Read from the copied text on** or **Read only the copied text** in a message's menu, or press
+  <kbd>⌘</kbd><kbd>⌥</kbd><kbd>S</kbd> (with <kbd>⇧</kbd> for that text alone). Whole sentences and table rows are
+  read. The copied text is found in the clicked message first, else in the latest answer that has it. The clipboard is
+  read only then; it is matched inside the app and not sent or logged. A selection dragged across a tool call also
+  holds what the app showed of that call: it is then read from the first of its lines that an answer has to the last, a
+  line counting from six Chinese characters or twelve letters and digits on. Only the answer's text is read, and text
+  of which no answer has that much is refused. This needs the `clipboard-read` capability.
 - **Hold the mute key to talk** (desktop app). Held, the microphone is the opposite of what it was, for as long as you
   hold: a muted call listens, an open one is muted. Held while muted, pauses do not end your message and anything being
   read stops; letting go mutes again and sends what you said as soon as it is written down. A press shorter than a
@@ -268,23 +298,23 @@ theme) and orange for what is read.
 
 Every option is optional.
 
-| Option        | Default                                                    | Description                                                                                                      |
-| ------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `engines`     | Grok, then Local                                           | What a call is made on, first to last. See [Engines, recognition and speech](#engines-recognition-and-speech).   |
-| `recognition` | Hex                                                        | What the local engine takes speech down with, first to last.                                                     |
-| `speech`      | none                                                       | What the local engine reads with, first to last. It needs at least one.                                          |
-| `voices`      | `~/.config/opencode-sayso/voices`                          | Local engine: the [folder of voices](#the-folder-of-voices). `~` is your home folder.                            |
-| `voiceModel`  | the default model                                          | Local engine: a Qwen model folder to use in its place. See [The speech model](#the-speech-model).                |
-| `modelMirror` | `HF_ENDPOINT`, else huggingface.co                         | Where the default model is downloaded from, unless one is picked on the settings page.                           |
-| `detector`    | `"silero"`                                                 | What tells speech from other sound, the Silero detector or `"loudness"` alone. On Grok see below.                |
-| `silence`     | `1000`                                                     | Milliseconds of quiet after which a stretch of speech is taken as over.                                          |
-| `keyterms`    |                                                            | Words of your own, such as names, that Grok's transcription is to lean towards: up to 60, of 50 characters each. |
-| `hold`        | `1000`                                                     | Terminal: milliseconds a message then waits for you to go on. In the desktop app, "Wait for more" decides.       |
-| `polishModel` | Claude Haiku, else a non-reasoning Grok                    | With polishing on: the model that tidies a message, as `"provider/id"` or `"provider/id#variant"`.               |
-| `keybinds`    | `{ toggle: "<leader>v", mute: "ctrl+y", panel: "ctrl+s" }` | Keys for `toggle`, `mute`, `panel`, `stop` and `voice`. A key, a list of keys, or `false`.                       |
-| `panel`       | `false`                                                    | Open the transcript panel when a call starts, if the terminal is at least 140 columns wide.                      |
-| `log`         | `true`                                                     | Keep a local log of each call.                                                                                   |
-| `visual`      | automatic                                                  | Force the character's drawing method: `herdr` or `blocks`.                                                       |
+| Option        | Default                                                    | Description                                                                                                             |
+| ------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `engines`     | Grok, then Local                                           | What a call is made on, first to last. See [Engines, recognition and speech](#engines-recognition-and-speech).          |
+| `recognition` | Hex                                                        | What the local engine takes speech down with, first to last.                                                            |
+| `speech`      | none                                                       | What the local engine reads with, first to last. It needs at least one.                                                 |
+| `voices`      | `~/.config/opencode-sayso/voices`                          | Local engine: the [folder of voices](#the-folder-of-voices). `~` is your home folder.                                   |
+| `voiceModel`  | the default model                                          | Local engine: a Qwen model folder to use in its place. See [The speech model](#the-speech-model).                       |
+| `modelMirror` | `HF_ENDPOINT`, else huggingface.co                         | Where the default model is downloaded from, unless one is picked on the settings page.                                  |
+| `detector`    | `"silero"`                                                 | What tells speech from other sound, the Silero detector or `"loudness"` alone. On Grok see below.                       |
+| `silence`     | `1000`                                                     | Milliseconds of quiet after which a stretch of speech is taken as over.                                                 |
+| `keyterms`    |                                                            | Words of your own, such as names, that Grok's transcription is to lean towards: up to 60, of 50 characters each.        |
+| `hold`        | `1000`                                                     | Terminal: milliseconds a message then waits for you to go on. In the desktop app, "Wait for more" decides.              |
+| `polishModel` | Claude Haiku, else a non-reasoning Grok                    | With polishing on: the model that tidies a message, as `"provider/id"` or `"provider/id#variant"`.                      |
+| `keybinds`    | `{ toggle: "<leader>v", mute: "ctrl+y", panel: "ctrl+s" }` | Keys for `toggle`, `mute`, `panel`, `stop`, `voice`, `previous`, `pause` and `next`. A key, a list of keys, or `false`. |
+| `panel`       | `false`                                                    | Open the transcript panel when a call starts, if the terminal is at least 140 columns wide.                             |
+| `log`         | `true`                                                     | Keep a local log of each call and of each reading.                                                                      |
+| `visual`      | automatic                                                  | Force the character's drawing method: `herdr` or `blocks`.                                                              |
 
 On a Grok call the Silero detector decides what Grok is sent: the user's speech and nothing else, with
 each turn ended on this computer, since Grok bills a connection that detects turns itself for as long as it is open.
@@ -568,7 +598,7 @@ covers testing a call without a microphone.
   recognizer, your speech goes to xAI.
 - The key or sign-in token stays in the OpenCode server. It is not passed to the terminal or the helper, and is removed from error
   text and logs.
-- Each call writes a local log of transcripts and events to `~/.local/state/opencode-sayso/calls/`
+- Each call, and each reading with no call, writes a local log of transcripts and events to `~/.local/state/opencode-sayso/calls/`
   (`$XDG_STATE_HOME` if set), readable by you alone. Set `"log": false` to turn it off. Words left out as someone
   else's are in it too.
 - "Only my voice" compares on your computer and keeps no sound. On the Grok engine the sound of others still goes to

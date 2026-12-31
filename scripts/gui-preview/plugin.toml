@@ -1,6 +1,6 @@
 id = "opencode-sayso-preview"
 name = "Say So preview"
-version = "0.4.0"
+version = "0.5.0"
 contract = "1.22"
 entry = "init.js"
 description = "Canned call states for looking at the desktop views"

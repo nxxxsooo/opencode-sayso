@@ -16,7 +16,7 @@ mock.module("@opencode/ui", () => ({
 // Not followed by the type check: the file is written against the desktop app's own types.
 const source: string = "../gui/replay"
 const { addReplay, GAPS } = (await import(source)) as {
-  addReplay(ctx: never, input: Record<string, unknown>): void
+  addReplay(ctx: never, input: Record<string, unknown>): unknown
   GAPS: readonly (readonly [string, unknown])[]
 }
 
@@ -31,39 +31,90 @@ const turns = [
 ]
 
 /** The slot's drawing for one message, and the button and glyph in it. */
-function drawn(messageId: string, playing?: string, version = "2.6.7", answer?: unknown, picked?: string) {
+function drawn(messageId: string, playing?: string, version = "2.6.7", answer?: unknown, picked?: string, copied = "") {
   let render: ((view: unknown, props: unknown) => Node | null) | undefined
-  let entry: Record<string, unknown> = {}
+  const entries: Record<string, unknown>[] = []
+  const menus: { anchorKey: string; items: Item[] }[] = []
+  const toggled: unknown[][] = []
+  const asked: unknown[][] = []
+  let refused = 0
+  let reads = 0
   const services: Record<string, unknown> = {
     I18n: { T: (key: string) => key, Locale: () => ({ id: "en" }), Changed: { Connect: () => ({ Disconnect() {} }) } },
     Timeline: { Turns: () => turns },
     App: { Version: version },
-    Menu: { OpenAsync: async (spec: unknown) => (menus.push(spec), picked ?? null) },
+    System: { ClipboardTextAsync: async () => (reads++, copied) },
+    Menu: {
+      OpenAsync: async (spec: (typeof menus)[number]) => (menus.push(spec), picked ? idOf(spec.items, picked) : null),
+    },
   }
-  const menus: unknown[] = []
-  const toggled: unknown[][] = []
-  addReplay(
+  const replay = addReplay(
     {
       GetService: (name: string) => services[name],
       AddSlot: (spec: { render: typeof render }) => ((render = spec.render), { Withdraw() {} }),
-      AddMenuItem: (spec: Record<string, unknown>) => ((entry = spec), { Withdraw() {} }),
+      AddMenuItem: (spec: Record<string, unknown>) => (entries.push(spec), { Withdraw() {} }),
     } as never,
     {
       playing: () => playing,
+      reading: () => undefined,
+      control: () => {},
       local: () => true,
       toggle: (...args: unknown[]) => void toggled.push(args.slice(1)),
-      passages: async () => answer,
+      passages: async (...args: unknown[]) => (asked.push(args), answer),
+      notCopied: () => void refused++,
       onChange: () => () => {},
     },
   )
   const row = render!({ Handler: (run: unknown) => run }, { sessionId: "s", messageId, completed: true })!
   const button = row.children[0]
-  return { row: row.props, button: button.props, glyph: button.children[0].props, entry, menus, toggled }
+  return {
+    row: row.props,
+    button: button.props,
+    glyph: button.children[0].props,
+    entry: entries[0]!,
+    entries,
+    menus,
+    toggled,
+    asked,
+    replay,
+    refused: () => refused,
+    reads: () => reads,
+  }
 }
 
+type Item = { kind?: string; id?: string; title?: string; detail?: string; children?: Item[] }
+
+/** The id of the entry at this path of titles, as "Play one section only/It is fine.". */
+function idOf(items: Item[], path: string): string {
+  const [first, ...rest] = path.split("/")
+  const item = items.find((each) => each.title === first)!
+  return rest.length ? idOf(item.children!, rest.join("/")) : item.id!
+}
+
+/** A menu's titles, a submenu as a list under its parent's. */
+const shown = (items: Item[]): unknown[] =>
+  items.map((item) =>
+    item.kind === "separator" ? "-" : item.children ? [item.title, shown(item.children)] : item.title,
+  )
+
 const settle = () => new Promise((resolve) => setTimeout(resolve))
-const one = { turn: "a2", passages: ["Scattering."], holding: [0] }
-const three = { turn: "a2", passages: ["I'll check the file.", "It is fine.", "Done."], holding: [1] }
+
+/** An answer of passages, each with sections of one stretch. */
+const answered = (passages: string[][], holding = [0], next?: unknown) => ({
+  turn: "a2",
+  revision: "r1",
+  passages: passages.map((titles) => ({ sections: titles.map((title, at) => ({ title, at, to: at })) })),
+  holding,
+  next,
+})
+const one = answered([["Scattering."]])
+const short = answered([["Light scatters.", "Blue most of all."]], [0], { passage: 0, at: 1 })
+const three = answered([["I'll check the file."], ["It is fine.", "Nothing to change."], ["Done."]], [1])
+const at = (passage: number, from: number, to?: number) => ({
+  from: { passage, at: from },
+  ...(to === undefined ? {} : { to: { passage, at: to } }),
+  revision: "r1",
+})
 
 /** The button under `a2` is pressed. */
 async function pressed(answer: unknown, picked?: string, playing?: string) {
@@ -81,29 +132,62 @@ async function clicked(answer: unknown, picked?: string, playing?: string) {
   return it
 }
 
-describe("an answer in passages", () => {
-  test("of one is read as a whole, without a menu", async () => {
+describe("an answer to choose from", () => {
+  test("with one section is read at one press, without a menu", async () => {
     const { menus, toggled } = await pressed(one)
     expect([menus, toggled]).toEqual([[], [["a2"]]])
   })
 
-  test("of several offers all of it and each by its first words", async () => {
-    const { menus, toggled } = await pressed(three, "2")
-    expect(menus).toMatchObject([
-      {
-        anchorKey: "opencode-sayso-replay-a2",
-        items: [
-          { id: "all", title: "ui.playAll" },
-          { kind: "separator" },
-          { id: "0", title: "I'll check the file." },
-          { id: "1", title: "It is fine." },
-          { id: "2", title: "Done." },
-        ],
-      },
+  test("offers going on after the marked paragraph first, all of it, and each section", async () => {
+    const { menus } = await pressed(short)
+    expect(menus[0]!.anchorKey).toBe("opencode-sayso-replay-a2")
+    expect(shown(menus[0]!.items)).toEqual([
+      "ui.playAfter",
+      "ui.playAll",
+      "-",
+      "Light scatters.",
+      "Blue most of all.",
+      "-",
+      ["ui.playOnly", ["Light scatters.", "Blue most of all."]],
     ])
-    expect(toggled).toEqual([["a2", 2]])
-    expect((await pressed(three, "all")).toggled).toEqual([["a2", undefined]])
-    expect((await pressed(three)).toggled).toEqual([])
+    expect((await pressed(short, "ui.playAfter")).toggled).toEqual([["a2", at(0, 1)]])
+    expect((await pressed(short, "ui.playAll")).toggled).toEqual([["a2", undefined]])
+    expect((await pressed(short, "Blue most of all.")).toggled).toEqual([["a2", at(0, 1)]])
+    expect((await pressed(short, "ui.playOnly/Light scatters.")).toggled).toEqual([["a2", at(0, 0, 0)]])
+    expect((await pressed(short)).toggled).toEqual([])
+  })
+
+  test("nests the sections of a passage under it", async () => {
+    const { menus } = await pressed(three)
+    expect(shown(menus[0]!.items)).toEqual([
+      "ui.playAll",
+      "-",
+      "I'll check the file.",
+      ["It is fine.", ["It is fine.", "Nothing to change."]],
+      "Done.",
+      "-",
+      [
+        "ui.playOnly",
+        ["I'll check the file.", ["It is fine.", ["ui.playPart", "-", "It is fine.", "Nothing to change."]], "Done."],
+      ],
+    ])
+    expect((await pressed(three, "Done.")).toggled).toEqual([["a2", at(2, 0)]])
+    expect((await pressed(three, "ui.playOnly/It is fine./ui.playPart")).toggled).toEqual([["a2", at(1, 0, 1)]])
+  })
+
+  test("keeps a long menu short by grouping", async () => {
+    const { menus } = await pressed(answered(Array.from({ length: 30 }, (_, index) => [`Step ${index}.`])))
+    const items = menus[0]!.items
+    expect(items.map((item) => [item.title, item.detail])).toEqual([
+      ["ui.playAll", undefined],
+      [undefined, undefined],
+      ["Step 0.", "1–12"],
+      ["Step 12.", "13–24"],
+      ["Step 24.", "25–30"],
+      [undefined, undefined],
+      ["ui.playOnly", undefined],
+    ])
+    expect(items[2]!.children).toHaveLength(12)
   })
 
   test("is stopped by the button while it is read, with no menu", async () => {
@@ -113,14 +197,42 @@ describe("an answer in passages", () => {
 
   test("is read by the passage of the step whose menu was used, and stopped there too", async () => {
     const { menus, toggled } = await clicked(three)
-    expect([menus, toggled]).toEqual([[], [["a2", 1]]])
+    expect([menus, toggled]).toEqual([[], [["a2", at(1, 0, 1)]]])
     expect((await clicked(three, undefined, "a2")).toggled).toEqual([["a2"]])
   })
+})
 
-  test("is offered where the step's message holds more than one passage", async () => {
-    const { menus, toggled } = await clicked({ ...three, holding: [0, 1] }, "0")
-    expect(menus).toHaveLength(1)
-    expect(toggled).toEqual([["a2", 0]])
+describe("reading what was copied", () => {
+  const units = [
+    { passage: 0, at: 0, message: "a2", source: "Light **scatters**." },
+    { passage: 0, at: 1, message: "a2", source: "Blue most of all." },
+  ]
+  const answers = { passages: [], holding: [], answers: [{ turn: "a2", revision: "r1", units }] }
+
+  async function chosen(entry: number, copied: string) {
+    const it = drawn("a2", undefined, "2.7.0", answers, undefined, copied)
+    expect(it.reads()).toBe(0)
+    ;(it.entries[entry]!.run as (id: string, message: unknown) => void)("a2", { sessionId: "s", messageId: "a2" })
+    await settle()
+    return it
+  }
+
+  test("has two entries in the message's menu: from there on, and only that", async () => {
+    const on = await chosen(1, "scatters.")
+    expect(on.entries.map((entry) => entry.title)).toEqual(["ui.play", "ui.readCopied", "ui.readCopiedOnly"])
+    expect(on.toggled).toEqual([["a2", at(0, 0)]])
+    expect((await chosen(2, "Blue most")).toggled).toEqual([["a2", at(0, 1, 1)]])
+  })
+
+  test("says so of what is in no answer, and sends none of it", async () => {
+    const it = await chosen(1, "hunter2-s3cret")
+    expect([it.refused(), it.toggled]).toEqual([1, []])
+    expect(JSON.stringify(it.asked)).not.toContain("hunter2")
+  })
+
+  test("asks the server nothing with an empty clipboard", async () => {
+    const it = await chosen(1, "")
+    expect([it.refused(), it.asked]).toEqual([1, []])
   })
 })
 

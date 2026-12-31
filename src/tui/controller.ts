@@ -114,6 +114,11 @@ export class VoiceController {
     this.call.toggleMute()
   }
 
+  /** Pauses the reading or goes on with it, or moves to another of its sections. */
+  control(move: "toggle" | "previous" | "next") {
+    this.call.control(move)
+  }
+
   /** The session the terminal shows now, if any. */
   screen(sessionID: string | undefined) {
     this.call.screen({ sessionID })

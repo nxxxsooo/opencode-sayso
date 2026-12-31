@@ -113,8 +113,15 @@ const unavailable = z.object({
   until: z.number().optional(),
 })
 
-const readCode = z.enum(["readUnavailable", "inMeeting"])
+const readCode = z.enum(["readUnavailable", "inMeeting", "answerChanged", "nothingToRead"])
 const previewCode = z.enum(["inCall", "readUnavailable", "inMeeting"])
+/** An ID of OpenCode's or of a reading. */
+const id = z.string().max(200)
+/** A stretch of an answer: `Place` in `src/server/replay.ts`. */
+const place = z.object({
+  passage: z.number().int().nonnegative().max(100_000),
+  at: z.number().int().nonnegative().max(1_000_000),
+})
 const readAnswer = {
   started: z.boolean(),
   reason: z.string().optional(),
@@ -362,16 +369,36 @@ export const SaySo = {
       output: started,
     },
     passages: {
-      input: z.object({ sessionID: z.string(), messageID: z.string() }),
-      output: z.object({ turn: z.string().optional(), passages: z.array(z.string()), holding: z.array(z.number()) }),
+      // With `copied`, the text of the session's answers, for the app to find what was copied in.
+      input: z.object({ sessionID: id, messageID: id.optional(), copied: z.boolean().optional() }),
+      output: z.object({
+        turn: z.string().optional(),
+        revision: z.string().optional(),
+        passages: z.array(
+          z.object({ sections: z.array(place.pick({ at: true }).extend({ title: z.string(), to: z.number() })) }),
+        ),
+        holding: z.array(z.number()),
+        next: place.optional(),
+        answers: z
+          .array(
+            z.object({
+              turn: z.string(),
+              revision: z.string(),
+              units: z.array(place.extend({ message: z.string(), source: z.string() })),
+            }),
+          )
+          .optional(),
+      }),
     },
     read: {
       input: z.object({
         callID: z.string().optional(),
-        sessionID: z.string(),
-        messageID: z.string(),
-        readID: z.string(),
-        passage: z.number().int().nonnegative().optional(),
+        sessionID: id,
+        messageID: id,
+        readID: id,
+        from: place.optional(),
+        to: place.optional(),
+        revision: z.string().max(64).optional(),
         speed: speed.optional(),
         engine: z.string().optional(),
       }),
@@ -390,6 +417,20 @@ export const SaySo = {
     unread: {
       input: z.object({ callID: z.string().optional(), readID: z.string().optional() }),
       output: none,
+    },
+    // Pauses a reading or goes on with it, or moves to another of its sections.
+    control: {
+      input: z.object({
+        callID: z.string().optional(),
+        readID: id,
+        action: z.enum(["toggle", "previous", "next"]),
+        // With no call on: the ID it is read by from here, and how.
+        next: id.optional(),
+        speed: speed.optional(),
+        engine: z.string().optional(),
+      }),
+      // `ended`: there is nothing further to read.
+      output: z.object({ ...readAnswer, code: readCode.optional(), ended: z.boolean().optional() }),
     },
     screen: {
       input: z.object({
@@ -523,6 +564,10 @@ export const SaySo = {
     },
     replaying: {
       schema: z.object({ callID: z.string(), messageID: z.string().optional() }),
+    },
+    // The reading of a call that can be controlled; with no `readID` there is none.
+    controls: {
+      schema: z.object({ callID: z.string(), readID: z.string().optional(), paused: z.boolean().optional() }),
     },
     reading: {
       schema: z.object({

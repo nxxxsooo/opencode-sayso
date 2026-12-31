@@ -18,6 +18,8 @@ export const LIMITS = {
   startLocal: 60_000,
   /** How long the speakers of a reading stay ready after it. */
   readIdle: 60_000,
+  /** The same while one that was paused or stopped can be gone on with. */
+  readPaused: 10 * 60_000,
   /** How long a session marked busy has to show that no run is under way in it. */
   runningCheck: 150,
 }

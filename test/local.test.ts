@@ -690,6 +690,38 @@ describe("what another voice was still saying", () => {
   })
 })
 
+describe("a text given to be heard after another", () => {
+  test("is made once the one before is all here, and follows it at the speaker", async () => {
+    const { up, events } = await connected()
+    const played: { start: number; end: number }[] = []
+    const loudspeaker = { playEnd: 0 }
+    const wire = new Wire(
+      {
+        send: (message) => up.send(message),
+        play: (pcm) => {
+          const start = Math.max(Date.now(), loudspeaker.playEnd)
+          played.push({ start, end: start + pcm.length / 48 })
+          return true
+        },
+        clear: () => {},
+        error: () => {},
+        local: true,
+      },
+      { began: () => {}, partial: () => {}, paused: () => {}, heard: () => {}, gone: () => {} },
+      loudspeaker,
+    )
+    up.listen({ event: (event) => (events.push(event), wire.handle(event)), closed: () => {} })
+    let second: Promise<{ how: string; silence?: number }> | undefined
+    const first = await wire.say("测试都通过了。", undefined, undefined, () => {
+      second = wire.say("接下来我会更新文档。")
+    })
+    expect([first.how, (await second!).how, (await second!).silence]).toEqual(["heard", "heard", 0])
+    const kinds = events.map((event) => event.kind).filter((kind) => kind.startsWith("response-"))
+    expect(kinds).toEqual(["response-created", "response-done", "response-created", "response-done"])
+    expect(played.slice(1).every((each, index) => each.start === played[index].end)).toBe(true)
+  })
+})
+
 describe("whose voice a stretch is in", () => {
   test("is told with its words", async () => {
     const local = fakeLocal("ok")

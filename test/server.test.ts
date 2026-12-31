@@ -38,6 +38,13 @@ interface Connection {
   method: "key"
 }
 
+/** As OpenCode's server does, refuses an answer in which something is undefined: it is no JSON. */
+function encodable(value: unknown, where: string) {
+  if (value === undefined) throw new Error(`Expected JSON value at ${where}`)
+  if (value && typeof value === "object")
+    for (const [key, each] of Object.entries(value)) encodable(each, `${where}.${key}`)
+}
+
 /** Just enough of OpenCode for the server plugin to run. */
 async function server(
   options: Record<string, unknown>,
@@ -173,14 +180,17 @@ async function server(
     },
   }
   const dispose = (await plugin.setup(ctx as never)) as () => Promise<void>
-  const call = (method: string, input: Record<string, unknown>) =>
-    handlers[method](
+  const call = async (method: string, input: Record<string, unknown>) => {
+    const answer = await handlers[method](
       input as never,
       {
         signal: new AbortController().signal,
         error: (failed: string, message: string, data?: unknown): Failure => ({ failed, message, data }),
       } as never,
     )
+    if (!(answer as Failure | undefined)?.failed) encodable(answer, method)
+    return answer
+  }
   return {
     call,
     events,
@@ -2322,5 +2332,20 @@ test("a reading and a preview take the speeds a call does", () => {
   ] as const) {
     expect(SaySo.methods.read.input.safeParse({ ...read, speed }).success).toBe(taken)
     expect(SaySo.methods.preview.input.safeParse({ ...preview, speed }).success).toBe(taken)
+  }
+})
+
+test("an answer's passages can be sent, also where nothing goes on or there is no such answer", async () => {
+  const voice = await server({})
+  try {
+    voice.context.push({ id: "msg_1", type: "assistant", content: [{ type: "text", text: "All of it." }] })
+    const found = (await voice.call("passages", { sessionID: "ses_main", messageID: "msg_1" })) as object
+    expect(found).toMatchObject({ turn: "msg_1", holding: [0] })
+    expect("next" in found).toBe(false)
+    expect("turn" in ((await voice.call("passages", { sessionID: "ses_main", messageID: "gone" })) as object)).toBe(
+      false,
+    )
+  } finally {
+    await voice.dispose()
   }
 })

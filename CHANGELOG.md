@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.0
+
+- The call button in the composer is gone while a call or a meeting is on (desktop app): the strip's red button ends it,
+  so a click meant for a button beside it no longer hangs up.
+- A long answer is read without a pause between its pieces: the next is made while the one before is heard.
+- **Control a reading while it goes on**, with a call or without: pause and go on from the sentence that was cut,
+  previous section and next section. In the desktop app the buttons are on the call strip, or beside the answer's play
+  button with no call, with ⌘⌥K, ⌘⌥, and ⌘⌥.; the terminal has `/voice-pause`, `/voice-previous` and `/voice-next`
+  for calls. A reading you spoke over or stopped can be gone on with the same way. While one is paused in a call, other
+  answers wait and permission requests are still spoken.
+- Fixed: Grok's voice could be silent for 30 seconds and then give the answer up, when its words came more than 5
+  seconds after it was asked. A voice that is late is now waited for while it shows signs of work, and one that does
+  not answer is given up once.
+- With Grok's voice, a reading with no call asks for the next piece while the one before is still arriving, and for
+  more than one where they are short. The first piece is no longer a heading alone, which left a gap after it.
+- A reading with no call now writes a log beside the calls' (`"log": false` keeps none), and every log says how long
+  the silence before each piece was.
+- **Start reading anywhere** (desktop app). The play button's menu offers going on after the 🔊 paragraph, Play all,
+  and the answer's sections: its headings, else its paragraphs, a list or a table as one. A section is read from
+  there to the end, or by itself under **Play one section only**. Long menus are grouped.
+- **Read what you copied.** Select text in an answer, copy it, and choose **Read from the copied text on** or **Read
+  only the copied text** in the message's menu, or press ⌘⌥S (⌘⌥⇧S for that text alone). A selection across a tool
+  call is read without what the app showed of the call. The clipboard is read only then, and never leaves the app. It
+  needs the `clipboard-read` capability, so OpenCode asks you to allow the plugin again.
+- A file or a path in a sentence is now said by its last part, an address by its site, and a long command as "the
+  code", so that sentences no longer have holes. A heading is no longer read in one breath with the text before it.
+
 ## 0.4.0
 
 - The desktop call strip shows two characters talking to each other: the assistant in orange and, facing it, you, in

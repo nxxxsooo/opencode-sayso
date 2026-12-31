@@ -7,7 +7,7 @@ import { spaceTalks } from "./call/mickey"
 import { Player } from "./call/player"
 import { demoPage, demoVoices, demoSetup, demoState } from "./demo"
 import { LOCAL, callable, createHost } from "./host"
-import { createMeetings, meetingButton } from "./meeting"
+import { createMeetings } from "./meeting"
 import { localCards } from "./page"
 import { Promotions } from "./promoted"
 import { addReplay, type Passages } from "./replay"
@@ -556,7 +556,7 @@ export default plugin.defineWindow((ctx) => {
         return !!session && session.serverId !== LOCAL
       },
       canCall,
-      meeting: (sessionID) => meetingButton(meetings.live(), sessionID, t),
+      meeting: () => !!meetings.live() || !!meetings.moving(),
       settings: settings.get,
       // Without a meeting under way there is nothing to go over to: `/listen` is what begins one.
       switchable: () => !!meetings.hex().recording && !!callSession(),
@@ -574,14 +574,11 @@ export default plugin.defineWindow((ctx) => {
       toggle: guarded(actions.toggle),
       hangUp: guarded(actions.hangUp),
       switchToMeeting: () => void guarded(switchToMeeting)(),
-      endMeeting() {
-        const meeting = meetings.live()
-        if (meeting) meetingViews.end(meeting.sessionID)
-      },
       talkKey: actions.talkKey,
       toggleMute: guarded(actions.toggleMute),
       openTranscript: guarded(actions.openTranscript),
       stopReading: () => player.stopReading(),
+      control: (move) => void guarded(() => player.control(move))(),
       readAgain: (sessionID, messageID) =>
         void guarded(async () => {
           if (!(await core.replay(sessionID, messageID))) complain(desk.text("replayFailed"))
@@ -692,48 +689,57 @@ export default plugin.defineWindow((ctx) => {
   )
   listeners.add(() => page.redraw())
 
-  const offReplay = addReplay(ctx, {
+  const replay = addReplay(ctx, {
     playing: () => player.playing,
+    // In a call the strip has these.
+    reading: () => (core.active ? undefined : player.reading),
+    control: (move) => void guarded(() => player.control(move))(),
     local: () => Sessions.Routed()?.serverId === LOCAL,
-    toggle: (sessionID, messageID, passage) => {
+    toggle: (sessionID, messageID, part) => {
       const session = Sessions.Get(sessionID, LOCAL)
-      if (session) void guarded(() => player.toggle(sessionID, messageID, { directory: session.directory }, passage))()
+      if (session) void guarded(() => player.toggle(sessionID, messageID, { directory: session.directory }, part))()
     },
-    async passages(sessionID, messageID) {
+    notCopied: () => complain(desk.text("notCopied")),
+    async passages(sessionID, messageID, copied) {
       const session = Sessions.Get(sessionID, LOCAL)
       if (!session) return
       const found = await desk
-        .call<Passages>("passages", { sessionID, messageID }, { directory: session.directory })
+        .call<Passages>("passages", { sessionID, messageID, copied }, { directory: session.directory })
         .catch(() => undefined)
-      if (!found?.turn) complain(desk.text("replayFailed"))
-      return found
+      if (copied ? found?.answers : found?.turn) return found
+      complain(desk.text("replayFailed"))
     },
     onChange(listener) {
       listeners.add(listener)
       return () => void listeners.delete(listener)
     },
   })
-  stopWatching.push(offReplay, player.onChange(changed))
+  stopWatching.push(replay.dispose, player.onChange(changed))
+  // The command has no message of its own: the copied text is looked for in the latest answer first.
+  const readCopied = (only: boolean) => {
+    const at = Sessions.Routed()
+    if (at?.serverId !== LOCAL) return complain(desk.text("needSession"))
+    void guarded(() => replay.readCopied(at.id, only))()
+  }
 
   // The app draws a composer's toolbar once and keeps it: a signal that fires redraws the strip
   // but not the button. A slot added anew is drawn again, so the button is taken out and put
-  // back whenever it has to look different.
+  // back whenever it has to look different, and left out while the strip has a call or a meeting to end.
   const addButton = () =>
-    ctx.AddSlot({ id: "call", at: "composer.toolbar", render: (view, props) => views.button(view, props) })
+    views.buttonShown()
+      ? ctx.AddSlot({ id: "call", at: "composer.toolbar", render: (view, props) => views.button(view, props) })
+      : undefined
   let button = addButton()
   const lookOf = () => {
-    const current = state()
     const able = canCall()
-    const meeting = meetings.live()
-    const sitting = meeting ? [meeting.phase, meeting.sessionID, meeting.title] : []
-    return [current.phase, able.ok || able.reason, ...sitting, I18n.Locale().id].join("\n")
+    return [views.buttonShown() ? "button" : "", able.ok || able.reason, I18n.Locale().id].join("\n")
   }
   let look = lookOf()
   listeners.add(() => {
     const next = lookOf()
     if (next === look) return
     look = next
-    button.Withdraw()
+    button?.Withdraw()
     button = addButton()
   })
   // One place for both: a call and a meeting are two states of one strip.
@@ -875,6 +881,37 @@ export default plugin.defineWindow((ctx) => {
       enabled: () => !!state().draft,
       run: guarded(() => actions.discardDraft()),
     }),
+    ...([false, true] as const).map((only) =>
+      ctx.AddCommand({
+        id: only ? "read-copied-only" : "read-copied",
+        title: I18n.T(only ? "ui.readCopiedOnly" : "ui.readCopied"),
+        keywords: "say so read aloud play clipboard selection",
+        section: "session",
+        bind: only ? "mod+alt+shift+s" : "mod+alt+s",
+        editable: true,
+        requiresSession: true,
+        run: () => readCopied(only),
+      }),
+    ),
+    ...(
+      [
+        ["previous", "previous", "ui.previousSection", "mod+alt+comma"],
+        ["pause", "toggle", "ui.pauseCommand", "mod+alt+k"],
+        ["next", "next", "ui.nextSection", "mod+alt+."],
+      ] as const
+    ).map(([id, move, title, bind]) =>
+      ctx.AddCommand({
+        id: `read-${id}`,
+        title: I18n.T(title),
+        keywords: "say so read aloud pause resume section",
+        section: "session",
+        bind,
+        editable: true,
+        slash: { name: `voice-${id}` },
+        enabled: () => !!player.reading,
+        run: guarded(() => player.control(move)),
+      }),
+    ),
     ctx.AddCommand({
       id: "voice",
       title: desk.text("commandVoice"),

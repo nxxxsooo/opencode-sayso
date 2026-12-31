@@ -15,6 +15,7 @@ import { LIMITS } from "./limits"
 import type { CallLog } from "./log"
 import { defined } from "./payload"
 import type { Polisher } from "./polish"
+import type { Move } from "./position"
 import { ConnectError } from "./realtime"
 import type { GrokEvent, Upstream } from "./realtime"
 import { startRelay } from "./relay"
@@ -59,7 +60,13 @@ export interface DirectCall {
   keyed(open: boolean, tap?: boolean, stops?: boolean): void
   muted(muted: boolean): void
   wait(hold: number): void
-  replay(sessionID: string, messageID: string, pieces: readonly string[]): void
+  replay(
+    sessionID: string,
+    messageID: string,
+    pieces: readonly string[],
+    at?: { sections?: readonly number[]; from?: number; readID?: string },
+  ): void
+  control(readID: string, move: Move): boolean
   stopReading(): void
   preview(voice: string, text: string, readID: string): boolean
   stopPreview(readID?: string): void
@@ -241,6 +248,7 @@ export function openDirect(input: {
       read: (text, final) => emit("transcript", { callID, role: "assistant", text, final }),
       control: (action) => emit("control", { callID, action }),
       replaying: (messageID) => emit("replaying", defined({ callID, messageID })),
+      controls: (reading) => emit("controls", { callID, ...reading }),
       previewed: (readID, state) => emit("reading", { readID, state }),
       opened: (sessionID, page) => emit("opened", { callID, sessionID, page }),
       notice: notify,
@@ -274,7 +282,8 @@ export function openDirect(input: {
       log?.write({ type: "muted", muted })
       direct.muted(muted)
     },
-    replay: (sessionID, messageID, pieces) => direct.replay(sessionID, messageID, pieces),
+    replay: (sessionID, messageID, pieces, at) => direct.replay(sessionID, messageID, pieces, at),
+    control: (readID, move) => direct.control(readID, move),
     stopReading: () => direct.stopReading(),
     // Grok's own connection cannot speak in a voice of this computer.
     preview: (voice, text, readID) => {

@@ -13,7 +13,8 @@
  * could not be delivered. What they type in the meantime is answered aloud too, once, when the
  * run is over. With the local engine a request is put as a question and can be answered; with any
  * other it is only said to be waiting on screen. They are said one at a time and never while the
- * user is speaking. A few fixed phrases act on the call itself when one is all that was said.
+ * user is speaking; the next piece of a long text is made while the one before it is heard. A few
+ * fixed phrases act on the call itself when one is all that was said.
  */
 import type { Plugin } from "@opencode/plugin"
 
@@ -41,7 +42,9 @@ import {
   type Line,
 } from "./phrases"
 import { withTidied, type Polisher, type Tidied, type Wait } from "./polish"
+import { moved, sentenceAt, type Move } from "./position"
 import { clip, readable } from "./prose"
+import { restOf } from "./replay"
 import type { Hearing, Mouth, Spoken } from "./speech"
 import { working } from "./working"
 
@@ -140,6 +143,8 @@ export interface DirectEvents {
   control(action: "mute"): void
   /** The answer whose passage is being read again. */
   replaying?(messageID?: string): void
+  /** The reading that can be paused, gone on with and moved in; none where there is none. */
+  controls?(reading?: { readID: string; paused: boolean }): void
   /** How a preview of a voice goes. */
   previewed?(readID: string, state: "playing" | "done" | "stopped" | "failed"): void
   /** A session was made for the words said on a new session's page. */
@@ -242,6 +247,11 @@ interface Reading {
   messageID?: string
   /** One text read in several pieces: all of them have this. */
   group?: string
+  /** What it is a piece of that can be paused and moved in, and which of its pieces. */
+  track?: Track
+  at?: number
+  /** How long its section had been heard before it, where it is taken up again, in milliseconds. */
+  heard?: number
   /** How often a sound that was nothing of theirs has broken into it. */
   noises?: number
   tries: number
@@ -257,6 +267,50 @@ interface Reading {
   connection?: number
 }
 
+/** A text of an answer in the pieces it is read in, each in a section. */
+interface Track {
+  /** By which the interface names it. */
+  id: string
+  sessionID: string
+  messageID?: string
+  pieces: readonly string[]
+  sections: readonly number[]
+  /** Read by the call of itself: the reply it was taken from, to be read on in that answer. */
+  reply?: { text: string; said: string }
+}
+
+/** A place in a track: a piece, and what of it is still to be said. */
+interface Spot {
+  track: Track
+  at: number
+  text: string
+  follows: boolean
+  /** How long its section has been heard, in milliseconds. */
+  heard: number
+}
+
+/** The reading that can be gone on with: paused, stopped or spoken over. */
+interface Kept extends Spot {
+  /** Paused: no other answer starts to be read meanwhile. */
+  holding: boolean
+  /** The piece that was cut, until it is known how much of it was heard. */
+  item?: Reading
+}
+
+/** A text given to the mouth. */
+interface Given {
+  item: Reading
+  /** As it was given, the session named where it is. */
+  text: string
+  mouth: Mouth
+  /** All of its sound is here. */
+  arrived?: boolean
+  /** How it ended, where that was before its turn was taken note of. */
+  spoken?: Spoken
+  /** When its first sound was at the speaker. */
+  began?: number
+}
+
 /** The permission request that is being put to the user. */
 interface Asking {
   requestID: string
@@ -270,11 +324,7 @@ interface Asking {
 
 /** `item` from the sentence that had begun when `heard` characters of `said` had sounded. */
 function fromSentence(item: Reading, said: string, heard: number): Reading {
-  let at = 0
-  for (const end of said.matchAll(/[。！？\n]|[.!?](?=\s)/g)) {
-    if (end.index + 1 > heard) break
-    at = end.index + 1
-  }
+  const at = sentenceAt(said, heard)
   return { ...item, tries: 0, withdrawn: false, ...(at ? { text: said.slice(at).trim(), follows: true } : {}) }
 }
 
@@ -356,8 +406,18 @@ export class Direct implements Hearing {
   /** What each open permission request asks, to have it put again by another voice. */
   private readonly questions = new Map<string, { text: string; notice: string }>()
   private reading: Reading | undefined
+  /** What the mouth was given of it, and the next piece, given to be heard after it. */
+  private given: Given | undefined
+  private ahead: Given | undefined
   /** The reading the user's last words or key broke into, and where to take it up again. */
-  private broken: { item: Reading; after: Reading[]; rest?: Reading; cut?: boolean; stopped?: boolean } | undefined
+  private broken:
+    | { item: Reading; after: Reading[]; rest?: Reading; cut?: boolean; stopped?: boolean; before?: Kept }
+    | undefined
+  private resumable: Kept | undefined
+  /** The section being read, and when it would have begun had it been heard without a break. */
+  private section: { track: Track; number: number; since?: number } | undefined
+  /** What the interface was last told of the reading that can be controlled. */
+  private controllable = ""
   /** Texts that were read in pieces, to tell the pieces of one from those of another. */
   private grouped = 0
   /** To be taken up again as the call is hung up by saying so. */
@@ -429,6 +489,8 @@ export class Direct implements Hearing {
     this.current = screen
     this.screens = [...this.screens.slice(-15), { at: this.clock.now(), screen }]
     this.disarm(screen)
+    // The piece made ahead may name its session where it is not to any more, or the reverse.
+    if (this.ahead && this.worded(this.ahead.item) !== this.ahead.text) this.unprepare()
     if (screen.sessionID && !screen.remote) void this.look(screen.sessionID)
     if (screen.sessionID) this.nameKnown(screen.sessionID)
     if (nowhere(screen)) return
@@ -474,6 +536,7 @@ export class Direct implements Hearing {
     if (this.held === open) return
     this.held = open
     this.caughtUp()
+    if (open) this.unprepare()
     // Only a tap: the microphone stays as the tap left it, and nothing is let go of.
     const released = !open && !tap
     if (open) this.heldSince = this.clock.now()
@@ -599,6 +662,7 @@ export class Direct implements Hearing {
     let lost = this.answering.size > 0
     this.answering.clear()
     this.connection++
+    this.unprepare()
     const asking = this.asking
     if (asking) {
       if (this.reading?.requestID === asking.requestID) this.reading.withdrawn = true
@@ -651,7 +715,8 @@ export class Direct implements Hearing {
 
   holdOff(on: boolean) {
     this.heldOff = on
-    if (!on) this.pump()
+    if (on) this.unprepare()
+    else this.pump()
   }
 
   /** Another voice has the call: the permission requests that are still open are put by it. */
@@ -686,6 +751,8 @@ export class Direct implements Hearing {
     if (!current && !rest.length) return false
     this.winding = done
     this.queue = rest
+    this.resumable = undefined
+    this.controls()
     this.abort.abort()
     this.caughtUp()
     for (const draft of this.drafts) {
@@ -712,6 +779,7 @@ export class Direct implements Hearing {
 
   /** Remembers the reading that is about to be broken into. */
   private breakInto() {
+    this.unprepare(true)
     const item = this.reading
     if (!item || item.kind === "preview") return
     this.broken = {
@@ -735,6 +803,7 @@ export class Direct implements Hearing {
     if (!broken?.cut || broken.stopped || !rest || (rest.kind !== "answer" && rest.kind !== "replay")) return
     const noises = (rest.noises ?? 0) + 1
     if (noises >= DIRECT.cuts) return
+    if (rest.track && this.resumable?.track === rest.track) this.resumable = broken.before
     const items = [{ ...rest, noises, displaced: false }, ...broken.after]
     this.queue.unshift(...items.filter((item) => /[\p{L}\p{N}]/u.test(item.text)))
   }
@@ -760,6 +829,7 @@ export class Direct implements Hearing {
     this.stopPreview()
     for (const cancel of this.settling.values()) cancel()
     for (const cancel of this.naming.values()) cancel()
+    this.ahead = undefined
     this.queue = []
     this.mouth?.hush()
   }
@@ -954,6 +1024,8 @@ export class Direct implements Hearing {
     if (order || !worthless) this.broken = undefined
     // Before the message is dropped, which says the next thing there is.
     else if (this.only(id)) this.goOn()
+    // A message of theirs: the answer to it is not kept waiting by a pause.
+    if (!order && !worthless) this.release()
     if (!order && !worthless) draft.words.set(id, text)
     else draft.ids = draft.ids.filter((item) => item !== id)
     if (!draft.ids.length) this.drop(draft, "nothing")
@@ -1382,7 +1454,7 @@ export class Direct implements Hearing {
     const text = passage ?? opening(reply, DIRECT.opening)
     if (!text) return
     if (session.text === reply) session.told = reply
-    this.tell(text, session.id)
+    this.tell(text, session.id, reply)
   }
 
   // The fixed phrases
@@ -1444,28 +1516,54 @@ export class Direct implements Hearing {
    * Reads a text of an answer, now, piece by piece: what is being read stops, and what was
    * waiting still waits. A question that is cut short by it is asked again after, and an answer
    * is gone on with after, unless it is in what was asked for. It is not heard as a question.
-   * Speaking, or `stopReading`, ends it.
+   * Speaking, or `stopReading`, ends it. `sections` names the section of each piece, and it is
+   * read from piece `from`.
    */
-  replay(sessionID: string, messageID: string, pieces: readonly string[]) {
+  replay(
+    sessionID: string,
+    messageID: string,
+    pieces: readonly string[],
+    {
+      sections = pieces.map(() => 0),
+      from: begin = 0,
+      readID = `replay_${++this.grouped}`,
+    }: { sections?: readonly number[]; from?: number; readID?: string } = {},
+  ) {
     if (this.winding) return
     void this.look(sessionID)
+    this.play({ id: readID, sessionID, messageID, pieces, sections }, begin)
+    this.release()
+  }
+
+  /** The pieces of a track from `at` on, as they are queued. */
+  private items(track: Track, at: number, first?: Spot): Reading[] {
+    const items = track.pieces.slice(at).map((text, index): Reading => ({
+      kind: "replay",
+      text,
+      sessionID: track.sessionID,
+      messageID: track.messageID,
+      group: track.messageID ?? track.id,
+      track,
+      at: at + index,
+      follows: at + index > 0,
+      tries: 0,
+    }))
+    if (first && items[0]) Object.assign(items[0], { text: first.text, follows: first.follows, heard: first.heard })
+    return items
+  }
+
+  /** Reads a track from a piece on, ahead of all that waits. */
+  private play(track: Track, at: number, first?: Spot) {
+    this.unprepare(true)
     const over = this.reading
     const asked = over?.kind === "question" && this.asking?.requestID === over.requestID ? over : undefined
     this.queue = this.queue.filter((item) => item.kind !== "replay" && (!asked || item.requestID !== asked.requestID))
     if (asked) this.queue.unshift({ ...asked, withdrawn: false, tries: 0 })
-    const items = pieces.map((text, index): Reading => ({
-      kind: "replay",
-      text,
-      sessionID,
-      messageID,
-      group: messageID,
-      follows: index > 0,
-      tries: 0,
-    }))
+    const items = this.items(track, at, first)
     this.queue.unshift(...items)
     if (!over) return this.pump()
     const own = letters(over.text)
-    const again = own.length >= TELLING && letters(pieces.join("")).includes(own)
+    const again = own.length >= TELLING && letters(items.map((item) => item.text).join("")).includes(own)
     if (over.kind === "answer" && !over.withdrawn && !again) over.displaced = true
     // What is left of the answer asked for is in what was asked for.
     if (again && over.group)
@@ -1505,10 +1603,120 @@ export class Direct implements Hearing {
    * and a preview is stopped by its own name.
    */
   stopReading() {
+    const current = this.reading
+    if (current?.track && !current.withdrawn) this.saveSpot(this.spot(current), false, current)
+    else if (this.resumable?.holding) return this.release()
+    this.unprepare(true)
     this.queue = this.queue.filter((item) => item.kind !== "replay" && !this.partOfReading(item))
     if (!this.reading || this.reading.kind === "preview") return
     this.reading.withdrawn = true
     this.mouth?.hush()
+    this.controls()
+  }
+
+  /**
+   * Pauses the reading named, or goes on with it, or moves to another of its sections. False
+   * where that is neither being read nor kept.
+   */
+  control(readID: string, move: Move) {
+    if (this.winding || this.closed) return false
+    const kept = this.resumable?.track.id === readID ? this.resumable : undefined
+    const live = [this.reading, ...(kept ? [] : this.queue)].find(
+      (item) => item?.track?.id === readID && !item.withdrawn,
+    )
+    const spot = live ? this.spot(live) : kept
+    if (!spot) return false
+    if (move === "toggle") {
+      if (live) this.pause(spot, live)
+      else this.go(spot.track, spot.at, spot)
+      return true
+    }
+    const at = moved(spot.track.sections, spot.at, spot.heard, move)
+    if (at !== undefined) this.go(spot.track, at)
+    else if (spot.track.reply) void this.onward(spot)
+    else this.finish(spot.track)
+    return true
+  }
+
+  /** Where the piece being heard, or next to be, stands. */
+  private spot(item: Reading): Spot {
+    const track = item.track!
+    const at = item.at!
+    const { section } = this
+    const since = section?.track === track && section.number === track.sections[at] ? section.since : undefined
+    const heard = since === undefined || item !== this.reading ? (item.heard ?? 0) : this.clock.now() - since
+    return { track, at, text: item.text, follows: !!item.follows, heard }
+  }
+
+  private saveSpot(spot: Spot, holding: boolean, item?: Reading) {
+    this.resumable = { ...spot, holding, item: item === this.reading ? item : undefined }
+    this.controls()
+  }
+
+  /** Takes a track out of the queue and off the speaker. */
+  private silence(track: Track) {
+    this.unprepare(true)
+    this.queue = this.queue.filter((item) => item.track !== track)
+    if (this.reading?.track !== track) return
+    this.reading.withdrawn = true
+    this.mouth?.hush()
+  }
+
+  private pause(spot: Spot, item: Reading) {
+    this.saveSpot(spot, true, item)
+    this.silence(spot.track)
+    this.pump()
+  }
+
+  /** Reads a track on from a piece, or from where it was cut. */
+  private go(track: Track, at: number, first?: Spot) {
+    if (this.resumable?.track === track) this.resumable = undefined
+    this.silence(track)
+    this.play(track, at, first)
+    this.controls()
+  }
+
+  /** There is no more of it: nothing is left to go on with. */
+  private finish(track: Track) {
+    if (this.resumable?.track === track) this.resumable = undefined
+    this.silence(track)
+    if (track.messageID) this.events.replaying?.()
+    this.controls()
+    this.pump()
+  }
+
+  /** "Next" from the last of what the call read by itself goes on with the rest of its answer. */
+  private async onward({ track }: Spot) {
+    const { reply } = track
+    const rest = await restOf(this.ctx, track.sessionID, reply!.text, reply!.said)
+    // Something else has been done with it meanwhile.
+    if (this.closed || (this.reading?.track !== track && this.resumable?.track !== track)) return
+    if (!rest) return this.finish(track)
+    const { messageID, pieces, sections } = rest
+    this.finish(track)
+    this.go({ id: track.id, sessionID: track.sessionID, messageID, pieces, sections }, rest.from)
+  }
+
+  /** A pause no longer keeps other answers waiting. It can still be gone on with. */
+  private release() {
+    const { resumable: kept } = this
+    if (!kept?.holding) return
+    kept.holding = false
+    if (kept.track.messageID && !this.reading?.messageID) this.events.replaying?.()
+    this.controls()
+    this.pump()
+  }
+
+  /** Tells the interface what reading it can control, where that has changed. */
+  private controls() {
+    const live = this.resumable?.holding ? undefined : this.reading?.withdrawn ? undefined : this.reading?.track
+    const state = live
+      ? { readID: live.id, paused: false }
+      : this.resumable && { readID: this.resumable.track.id, paused: true }
+    const told = JSON.stringify(state ?? null)
+    if (told === (this.controllable || "null")) return
+    this.controllable = told
+    this.events.controls?.(state)
   }
 
   /** Its answers wait for the name it is about to get, so that they are not announced by the one before. */
@@ -1542,10 +1750,12 @@ export class Direct implements Hearing {
   }
 
   /** What is read of a session's answer: a long one piece by piece, so that all of it gets said. */
-  private tell(text: string, sessionID: string) {
+  private tell(text: string, sessionID: string, reply: string) {
     if (this.winding) return
     const pieces = readable(text)
-    const group = pieces.length > 1 ? `answer_${++this.grouped}` : undefined
+    const id = `answer_${++this.grouped}`
+    const track = { id, sessionID, pieces, sections: pieces.map(() => 0), reply: { text: reply, said: text } }
+    const group = pieces.length > 1 ? id : undefined
     if (pieces.length) this.awaitName(sessionID)
     this.queue.push(
       ...pieces.map((each, index): Reading => ({
@@ -1553,6 +1763,8 @@ export class Direct implements Hearing {
         text: each,
         sessionID,
         group,
+        track,
+        at: index,
         follows: index > 0,
         tries: 0,
       })),
@@ -1562,22 +1774,24 @@ export class Direct implements Hearing {
 
   /** One of the call's own lines, said before anything else that is waiting. */
   private sayLine(name: Line) {
+    this.unprepare()
     this.queue.unshift({ kind: "line", text: line(name, this.language), tries: 0 })
     this.pump()
   }
 
   /** Says the next text, if nothing is being said and the user is not in the middle of saying something. */
-  private pump() {
+  private pump(): void {
     const mouth = this.mouth
-    if (this.closed || this.reading || !mouth || this.speaking || this.catching || this.heldOff || this.checking) return
-    if (this.leaving) return
-    const coming = (draft: Draft) =>
-      draft.parkedUntil === undefined && draft.failed === undefined && !(this.kept(draft) && !draft.open.size)
-    if (this.drafts.some(coming)) return
+    if (this.closed) return
+    if (this.reading) return this.ahead ? this.reconsider() : this.prepare()
+    if (this.ahead) return this.promote()
+    if (!mouth || this.busy()) return
     // One permission request at a time: the next is asked when this one is settled.
     const index = this.queue.findIndex(
       (item) =>
-        !this.unnamed(item) && (item.kind !== "question" || !this.asking || this.asking.requestID === item.requestID),
+        !this.unnamed(item) &&
+        !(item.kind === "answer" && this.resumable?.holding) &&
+        (item.kind !== "question" || !this.asking || this.asking.requestID === item.requestID),
     )
     if (index < 0) return
     const next = this.queue[index]
@@ -1592,20 +1806,108 @@ export class Direct implements Hearing {
       const changes = this.options.voiceChanges?.()
       if (changes !== undefined && !this.askedAt.has(item.requestID)) this.askedAt.set(item.requestID, changes)
     }
-    const own = item.kind === "question" && !asks ? (item.notice ?? item.text) : item.text
+    const text = this.worded(item, item.kind === "question" && !asks ? (item.notice ?? item.text) : item.text)
+    item.connection = this.connection
+    this.given = this.give(mouth, item, text)
+    this.announce(item, text, this.given.began)
+  }
+
+  /** The text as it is said of this item, the session named where it is. */
+  private worded(item: Reading, own = item.text) {
     // An answer says whose it is when its session is not the one on screen. A permission
     // question always does: what is allowed must not be in doubt.
     const title = item.sessionID ? this.sessions.get(item.sessionID)?.title : undefined
     const named = this.elsewhere(item) || (!item.follows && item.kind === "question" && Boolean(title?.trim()))
-    const text = named ? from(title, own, languageOf(own)) : own
+    return named ? from(title, own, languageOf(own)) : own
+  }
+
+  /** The user is in the middle of something, or the call is: nothing new is begun to be said. */
+  private busy() {
+    if (this.closed || this.speaking || this.catching || this.heldOff || this.checking || this.leaving) return true
+    return this.drafts.some(
+      (draft) =>
+        draft.parkedUntil === undefined && draft.failed === undefined && !(this.kept(draft) && !draft.open.size),
+    )
+  }
+
+  private give(mouth: Mouth, item: Reading, text: string) {
+    const given: Given = { item, text, mouth }
+    const arrived = () => {
+      given.arrived = true
+      this.prepare()
+    }
+    const ended = (spoken: Spoken) => {
+      if (this.reading === item) this.spoke(item, text, spoken)
+      else if (this.ahead === given) given.spoken = spoken
+    }
+    const began = () => {
+      given.began = this.clock.now()
+      if (item.track && this.reading === item) this.section!.since ??= given.began - (item.heard ?? 0)
+    }
+    void mouth.say(text, undefined, began, arrived).then(ended)
+    return given
+  }
+
+  /** `item` is what the user hears from now on. */
+  private announce(item: Reading, text: string, began?: number) {
     this.reading = item
+    const { track, at, heard } = item
+    if (track) {
+      const number = track.sections[at!]!
+      const starts = at === track.sections.indexOf(number)
+      if (this.section?.track !== track || this.section.number !== number || starts || heard !== undefined)
+        this.section = { track, number, since: began === undefined ? undefined : began - (heard ?? 0) }
+    }
     this.broken = undefined
     this.resume = undefined
-    item.connection = this.connection
     this.log?.write({ type: "read", kind: item.kind, sessionID: item.sessionID, text })
     this.events.read(text, false)
     if (item.messageID) this.events.replaying?.(item.messageID)
-    void mouth.say(text).then((spoken) => this.spoke(item, text, spoken))
+    this.controls()
+  }
+
+  /**
+   * All the sound of the piece being heard is here: the next piece of the same text is given to
+   * the mouth now, to be heard straight after it. Nothing else is made ahead.
+   */
+  private prepare() {
+    const { reading, given, mouth } = this
+    if (!reading?.group || reading.withdrawn || this.ahead || !mouth) return
+    if (!given?.arrived || given.item !== reading || given.mouth !== mouth) return
+    const next = this.queue[0]
+    if (!next || next.group !== reading.group || next.kind !== reading.kind || this.unnamed(next) || this.busy()) return
+    this.queue.shift()
+    next.connection = this.connection
+    this.ahead = this.give(mouth, next, this.worded(next))
+  }
+
+  private reconsider() {
+    if (this.busy()) this.unprepare()
+  }
+
+  /** The piece made ahead is what is heard now. */
+  private promote(): void {
+    const ahead = this.ahead!
+    this.ahead = undefined
+    this.given = ahead
+    this.announce(ahead.item, ahead.text, ahead.began)
+    if (ahead.spoken) return this.spoke(ahead.item, ahead.text, ahead.spoken)
+    this.prepare()
+  }
+
+  /**
+   * Takes the piece made ahead back into the queue, at its head, as if it had never been given.
+   * One whose sound is at the speaker already goes back only when all of that is being stopped.
+   */
+  private unprepare(stopping = false) {
+    // All of it is about to be stopped: nothing more is made ahead for what was being heard.
+    if (stopping) this.given = undefined
+    const ahead = this.ahead
+    if (!ahead) return
+    if (!ahead.mouth.drop?.() && !stopping && !ahead.spoken) return
+    this.ahead = undefined
+    // A copy: what the mouth still has to say of the one given is nobody's.
+    this.queue.unshift({ ...ahead.item })
   }
 
   /** It is another session's than the one on screen, and says whose it is. */
@@ -1660,12 +1962,21 @@ export class Direct implements Hearing {
     void mouth.say(item.text, item.voice, began).then(over)
   }
 
-  private spoke(item: Reading, text: string, spoken: Spoken) {
+  private spoke(item: Reading, text: string, spoken: Spoken): void {
+    const spot = item.track && this.spot(item)
     this.reading = undefined
+    this.cut(item, text, spoken)
+    // Only a piece heard out is followed by the one made for it.
+    if (spoken.how !== "heard") this.unprepare()
     const broken = this.broken ?? this.resume
     if (broken?.item === item && (spoken.how === "cut" || spoken.how === "lost")) {
-      broken.rest = fromSentence(item, text, spoken.text.length)
+      broken.rest = { ...fromSentence(item, text, spoken.text.length), heard: spot?.heard }
       broken.cut = spoken.how === "cut" && !spoken.short
+      if (spot && !item.withdrawn) {
+        broken.before = this.resumable
+        const { rest } = broken
+        this.resumable = { ...spot, text: rest.text, follows: !!rest.follows, holding: false }
+      }
     }
     // What the user spoke over is not gone on with. A voice that gave way to another did not
     // cut it on their account.
@@ -1675,11 +1986,15 @@ export class Direct implements Hearing {
       )
     if (item.displaced && (spoken.how === "cut" || spoken.how === "lost")) {
       const after = this.queue.findLastIndex((next) => next.kind === "replay") + 1
-      this.queue.splice(after, 0, { ...fromSentence(item, text, spoken.text.length), displaced: false })
+      const rest = { ...fromSentence(item, text, spoken.text.length), heard: spot?.heard, displaced: false }
+      this.queue.splice(after, 0, rest)
     }
     // A text in pieces is one reading until its last.
-    if (item.messageID && !this.queue.some((next) => next.messageID === item.messageID)) this.events.replaying?.()
-    this.log?.write({ type: "read-end", how: spoken.how, heard: spoken.text.length, of: text.length })
+    const more = [this.ahead?.item, ...this.queue].some((next) => next?.messageID === item.messageID)
+    const paused = this.resumable?.holding && this.resumable.track === item.track
+    if (item.messageID && !more && !paused) this.events.replaying?.()
+    const { silence } = spoken
+    this.log?.write({ type: "read-end", how: spoken.how, heard: spoken.text.length, of: text.length, silence })
     this.events.read(spoken.how === "heard" ? text : spoken.text, true)
     const asking = item.kind === "question" && this.asking?.requestID === item.requestID ? this.asking : undefined
     /** The question was played to its end, and was all there, on the connection that is still there. */
@@ -1692,11 +2007,11 @@ export class Direct implements Hearing {
       if (++item.tries < DIRECT.tries) this.queue.unshift(item)
       else this.toScreen(asking)
     }
-    const unread = spoken.how === "unread"
+    const unread = spoken.how === "unread" || !!spoken.unanswered
     // Hung up, there is no second try: what cannot be heard is on screen.
     if (this.winding) {
       if (spoken.how === "lost" || unread) this.queue = []
-      if (!this.queue.length) return this.winding()
+      if (!this.queue.length && !this.ahead) return this.winding()
       return this.pump()
     }
     if ((spoken.how === "lost" || unread) && !this.closed && !item.withdrawn) {
@@ -1711,12 +2026,32 @@ export class Direct implements Hearing {
         this.join(id, answer.began ?? this.clock.now())
       }
       // Its earlier pieces were heard, so this one is tried again before the rest is given up.
-      if (unread && item.follows && item.group && ++item.tries < DIRECT.tries) this.queue.unshift(item)
+      // A voice that was waited for in vain is not waited for again.
+      const again = spoken.how === "unread" && item.follows && item.group
+      if (again && ++item.tries < DIRECT.tries) this.queue.unshift(item)
       else if (unread) this.unread(item)
       else if (++item.tries < DIRECT.tries) this.queue.unshift(item)
       else this.events.notice("An answer could not be read aloud")
     }
     this.pump()
+    this.controls()
+  }
+
+  /** What was heard of the piece that was paused or stopped says where to go on. */
+  private cut(item: Reading, text: string, spoken: Spoken) {
+    const { resumable: kept } = this
+    if (kept?.item !== item) return
+    kept.item = undefined
+    if (spoken.how !== "heard") {
+      const rest = fromSentence(item, text, spoken.text.length)
+      kept.text = rest.text
+      kept.follows = !!rest.follows
+      return
+    }
+    // It was heard out as it was cut: it goes on with the next, where there is one.
+    const next = kept.track.pieces[kept.at + 1]
+    if (next === undefined) this.resumable = undefined
+    else Object.assign(kept, { at: kept.at + 1, text: next, follows: true })
   }
 
   /** Nothing can be read: the rest of this answer is left on screen too, and a question is decided there. */
@@ -1741,6 +2076,7 @@ export class Direct implements Hearing {
   }
 
   private queueQuestion(asking: Asking, text: string) {
+    this.unprepare()
     this.queue = this.queue.filter((item) => item.requestID !== asking.requestID)
     asking.heard = undefined
     this.queue.unshift({
@@ -2081,7 +2417,7 @@ export class Direct implements Hearing {
     for (const task of lastRead(running)) task.answered = true
     if (session.typed !== undefined && session.typed < session.texts) session.typed = undefined
     session.told = text
-    this.tell(passage, session.id)
+    this.tell(passage, session.id, text)
   }
 
   /**

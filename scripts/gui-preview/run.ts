@@ -21,7 +21,7 @@ await mkdir(plugin, { recursive: true })
 await mkdir(shots, { recursive: true })
 for (const folder of ["call", "ui", "locales", "icons"])
   await cp(join(repo, "gui", folder), join(plugin, folder), { recursive: true })
-for (const file of ["settings.ts", "voices.ts"]) await cp(join(repo, "gui", file), join(plugin, file))
+for (const file of ["replay.ts", "settings.ts", "voices.ts"]) await cp(join(repo, "gui", file), join(plugin, file))
 for (const file of ["plugin.toml", "init.js"]) await cp(join(import.meta.dir, file), join(plugin, file))
 
 const app = Bun.spawn(
@@ -146,8 +146,18 @@ try {
     await send({ open: "close-panel" })
   }
 
+  // A reading that can be controlled: by the strip in a call, and under its answer with none on.
+  const readings = ["reading-aloud", "reading-paused", "play-reading", "play-paused"]
+  for (const scheme of ["light", "dark"]) {
+    await rpc("window.appearance", { scheme })
+    for (const scenario of readings) {
+      await send({ scenario })
+      await shot(`${scenario}-${scheme}`)
+    }
+  }
+
   await rpc("window.resize", { width: 420, height: 760 })
-  for (const scenario of ["listening", "noinput", "error"]) {
+  for (const scenario of ["listening", "noinput", "error", ...readings]) {
     await send({ scenario })
     await shot(`narrow-${scenario}-dark`)
   }

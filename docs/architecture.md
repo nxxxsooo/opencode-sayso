@@ -68,7 +68,7 @@ flowchart TB
 | `gui/call/explain.ts`                          | Failures and refusals in words.                                                             |
 | `gui/call/helper.ts`                           | The helper's protocol over any transport.                                                   |
 | `gui/call/messages.ts`                         | Everything the call logic says, by key, with the English text.                              |
-| `gui/plugin.toml`                              | Desktop plugin manifest: the `process` and `server-rpc` capabilities.                       |
+| `gui/plugin.toml`                              | Desktop plugin manifest: the `process`, `server-rpc` and `clipboard-read` capabilities.     |
 | `gui/init.ts`                                  | Desktop plugin entry: services, slots, panel, commands, which session may call.             |
 | `gui/host.ts`                                  | How the desktop side reaches the server plugin and the helper process.                      |
 | `gui/ui/`                                      | The desktop call button, strip and transcript panel.                                        |
@@ -239,6 +239,12 @@ One queue, one text at a time, never over the user's speech and not while a draf
 - A text over 400 characters is given to the voice piece by piece (`readable()`). What he says or presses ends the
   whole of it; a stretch that turns out to be a noise or someone else's lets it go on from the sentence it was at,
   twice at most.
+- The pieces of one text follow one another with no pause. Once all the sound of the piece being heard has arrived, the
+  next is given to the voice (`Direct.prepare`); its sound goes to the speaker 0.3 s before the first ends
+  (`WIRE.lead`). Only one is made ahead, and never a question, one of the call's own lines or a preview. It is what is
+  heard, to the interface and to what is taken up again, only once the one before has ended. It is taken back
+  (`Mouth.drop`) when he speaks or stops the reading, when something is to be said before it, and before the engine
+  changes or the connection is made again. One already at the speaker then stays, unless all sound is stopped.
 - What he typed during the call: a `session.inbox.enqueued` item of type `user` without `saySo` metadata, once it is
   delivered (plugins and background results send `synthetic` items; a plugin that calls `session.prompt` cannot be told
   from him). When that run succeeds, its last reply is read, if no tool was called after it, the session is on screen or
@@ -246,7 +252,8 @@ One queue, one text at a time, never over the user's speech and not while a draf
   both.
 - A permission question, a failed run, and the call's own few lines (`LINES` in `src/server/phrases.ts`).
 - An answer from a session that is not on screen has its title in front. A question always has.
-- When the user speaks, the reading stops and the rest is not said again.
+- When the user speaks, the reading stops and the rest is not said again, unless it is asked for
+  ([Read again](#read-again)).
 
 ### Ears and mouth on Grok's connection
 
@@ -264,8 +271,12 @@ Grok's model cannot be switched off. `create_response: false` is ignored: for ev
 four of five of Grok's answers ran to their end, unheard. Their reported usage is zero.
 
 A text is said with `conversation.item.create` and an item of type `force_message`; Grok speaks it word for word,
-starting about 0.6 seconds later, and its transcript is the text. A text that does not start within 5 seconds is
-asked for once more. A text stopped before any of it was heard is reported `lost` and queued again by `Direct`; one
+starting about 0.6 seconds later, and its transcript is the text. It speaks the texts it is given one after another,
+also one it was told to stop, and the words of a response may come seconds after its sound. So every sign of any
+response starts a text's wait over, and it is asked for once more only after 5 seconds of quiet (`WIRE.start`) with no
+response that may be it; after 5 more it is given up. A response that may be it is waited for 25 seconds at most
+(`WIRE.late`), a time that starts over while a response that was stopped is still being spoken. A text given up either
+way is not tried again, so that the silence ends there. A text stopped before any of it was heard is reported `lost` and queued again by `Direct`; one
 stopped later is `cut` and is not repeated.
 
 ### Speech Grok does not report
@@ -316,12 +327,30 @@ to the next thing the user said. A replay stops what is being read and goes firs
 permission question it cut short is asked again, and an answer it cut short is read after it unless it is part of what
 was asked for. `replaying` events tell which answer is being read.
 
+The play button and the copied text go through `read`, which carries places only: a passage and a stretch of it (a
+sentence or a table row), with the revision of the answer they were taken from. `passages` tells the sections and,
+asked with `copied`, the answers as written, so that the app matches the clipboard itself and never sends it.
+
+The server owns the place a reading is at. `readingOf()` cuts an answer into pieces that do not go over from one
+section (`sectionsOf()`) into the next, and names each piece's section; `position.ts` finds the sentence that was cut
+and where previous and next lead. The interface sends `control` with an action and the reading's ID, nothing else of
+the place. There is no pause in the audio helper: the speaker is cleared and the sound is asked for again.
+
+- In a call (`Direct.control`) the pieces carry their track. A paused one is kept as a piece, the rest of its text and
+  how long its section was heard, so that another voice can go on with it. While it holds, `pump` begins no other
+  answer. A message of the user's or another replay releases the hold. `controls` events tell the interface which
+  reading it can control. What the call read by itself has one section; next goes on with the answer it came from
+  (`restOf()`).
+- With no call (`Reader.control`) the helper is ended at a pause and a new link is made to go on. The speakers stay
+  ready for 10 minutes (`LIMITS.readPaused`).
+
 ### A dropped connection
 
 The call, its relay and its queue stay, and the connection is made again ([Robustness](#robustness)). Stretches whose
 words had arrived are sent at once. A stretch in flight is discarded, and the call says that it missed the last
 sentence if anything of it had been made out or the user spoke while nobody listened. A passage that had not all
-arrived is read again on the new connection; one that had goes on playing.
+arrived is read again on the new connection; one that had goes on playing. A piece made ahead whose sound is not at the
+speaker yet is read again too.
 
 ## Local engine
 
@@ -381,6 +410,12 @@ words of a used-up quota); any other, such as a gateway with no account free or 
 
 `type: "tts"` in the call log gives, for each text, how long its first sound took, how much sound there was and how
 long it took to make; `type: "asr"` names the recognizer and its time for each stretch.
+
+### Reading with no call
+
+`Reader` (`src/server/reader.ts`) reads over a link of its own, at most 30 seconds of sound ahead of what is heard. A
+piece is made as soon as all the sound of the one before has arrived, one text at a time, as a local service takes them.
+Grok's voice is asked for the next piece as the one before begins to sound.
 
 ### Only my voice
 
@@ -631,7 +666,8 @@ not load, which `scripts/desktop-shots.ts` shows and `tsc` does not.
   Discard. What restarts a call, such as choosing another voice, restarts it from the call's own session and place
   (`CallCore.restart`), whichever session is on screen.
 - **The toolbar button is re-added to change.** The app draws a composer's toolbar once; a signal redraws the strip
-  but not the button. `init.ts` withdraws and re-adds the button's slot whenever it has to look different.
+  but not the button. `init.ts` withdraws and re-adds the button's slot whenever it has to look different,
+  and leaves it out during a call or a meeting: the strip ends those.
 - **Endings.** `ctx.Disposing` (window closed, plugin disabled or reloaded, app quit) disposes the call. If the app
   goes faster than the stop request, the server still ends the call at once because the helper drops off the relay.
 

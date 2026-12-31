@@ -48,6 +48,13 @@ export interface Spoken {
   short?: boolean
   /** Of a text `heard`: how much sound of it reached the speaker, in milliseconds. */
   ms?: number
+  /** Of a text `lost`: the voice was waited for as long as it is, so it is not asked again. */
+  unanswered?: boolean
+  /**
+   * Of a text of which sound reached the speaker: how long nothing sounded before it, since the
+   * sound before it ended or since it was given, whichever is later. In milliseconds.
+   */
+  silence?: number
 }
 
 export interface Mouth {
@@ -59,8 +66,16 @@ export interface Mouth {
   /**
    * Says the text as it is written, word for word. One text at a time. `voice`: the id of a
    * local voice to say this one text in; `began` is told of its first sound.
+   *
+   * `arrived` is told once all of its sound is here, where it is still to be heard. From then
+   * on one more text may be given, which is heard after it.
    */
-  say(text: string, voice?: string, began?: () => void): Promise<Spoken>
+  say(text: string, voice?: string, began?: () => void, arrived?: () => void): Promise<Spoken>
+  /**
+   * Takes back the text given to be heard after another, which ends `lost`. False, with
+   * nothing changed, once its turn at the speaker has come.
+   */
+  drop?(): boolean
   /**
    * The microphone has speech captured since `since` that recognition has not reported the end
    * of. Left out where that cannot be told.

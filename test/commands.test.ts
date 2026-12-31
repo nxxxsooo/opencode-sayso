@@ -11,6 +11,9 @@ const actions = () =>
     discard: jest.fn(),
     panel: jest.fn(),
     voice: jest.fn(),
+    previous: jest.fn(),
+    pause: jest.fn(),
+    next: jest.fn(),
   }) satisfies Actions
 
 describe("the commands", () => {
@@ -22,6 +25,9 @@ describe("the commands", () => {
       ["sayso.mute", "voice-mute", "ctrl+y"],
       ["sayso.send", "voice-send", undefined],
       ["sayso.discard", "voice-discard", undefined],
+      ["sayso.previous", "voice-previous", false],
+      ["sayso.pause", "voice-pause", false],
+      ["sayso.next", "voice-next", false],
       ["sayso.panel", "voice-panel", "ctrl+s"],
       ["sayso.voice", "voice-pick", false],
     ])

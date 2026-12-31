@@ -246,7 +246,8 @@ To connect Grok, open the "⋯" menu of the Grok engine on the same page, choose
 - **What is read:** the one passage the answer marks for your ears, or else its first sentences. Code and tables stay on screen.
 - **Interrupting:** start talking and the reading stops.
 - **Typing:** the answer to a message you type during a call is read once too.
-- **Hearing it again:** every answer in the desktop app has a play button, with or without a call. After an answer that used tools, choose one passage or play all.
+- **Hearing it again:** every answer in the desktop app has a play button, with or without a call. Start at any section, or select text, copy it and press ⌘⌥S to read from there.
+- **Pause and move:** while an answer is read, pause and go on (⌘⌥K) or go to the previous or next section (⌘⌥, and ⌘⌥.). What you spoke over can be gone on with too.
 
 These act on the call when they are all you say. Inside a sentence they are just words:
 

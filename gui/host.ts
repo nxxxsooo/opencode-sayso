@@ -193,6 +193,7 @@ export function createHost(desk: Desk) {
       read: (input, location) => call<ReadAnswer>("read", input, location),
       preview: (input, location) => call<ReadAnswer>("preview", input, location, 60),
       unread: (callID, location, readID) => call("unread", { callID, readID }, location),
+      control: (input, location) => call<ReadAnswer>("control", input, location),
       readings: (handler) =>
         desk.events(`${EVENTS}reading`, (type, data) => {
           const payload = record(data)
