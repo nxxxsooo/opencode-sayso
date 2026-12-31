@@ -1,6 +1,6 @@
 {
   "name": "opencode-sayso",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Voice calls for OpenCode: say what you want done, it does the work, and the result is read back to you. Listening and reading can both stay on your Mac.",
   "keywords": [

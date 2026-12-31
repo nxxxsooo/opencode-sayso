@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Fixed: the notice that what you copied is in no answer also came when you had only selected the text, and did not say
+  why. It now says that the clipboard has no text from an answer of the session, and that selecting or quoting text
+  does not copy it.
+
 ## 0.5.0
 
 - The call button in the composer is gone while a call or a meeting is on (desktop app): the strip's red button ends it,

@@ -234,6 +234,30 @@ describe("what was copied", () => {
     expect((await passagesOf(answered, "ses", "a2")).holding).toEqual([])
   })
 
+  // As the app (2.7.0) copies it: bullets as hyphens, no asterisks and no backquotes.
+  test("is found over a list with bold words and code in it, and only what is in an answer is", async () => {
+    const list = session([
+      said(
+        "a1",
+        text(
+          '## Still open\n- **Two more checks:** "format" and "lint" are not in your `package.json` yet. Say "add them" if you want them.\n- **The release:** I need your word on the version number.',
+        ),
+      ),
+      { id: "u1", type: "user" },
+      said("a2", text("The build is green.")),
+    ])
+    const { find } = await import(source)
+    const answers = await sourcesOf(list, "ses")
+    const copied =
+      '- Two more checks: "format" and "lint" are not in your package.json yet. Say "add them" if you want them.\n- The release: I need your word on the version number'
+    const { turn, from, to, revision } = find(copied, answers)
+    const read = (await saidOf(list, "ses", turn, { from, to, revision }))!.join(" ")
+    expect(turn).toBe("a1")
+    expect(read).toStartWith("Two more checks: ")
+    expect(read).toEndWith("The release: I need your word on the version number.")
+    expect(find("- Two other checks: `README.md` is not in it", answers)).toBeUndefined()
+  })
+
   test("is refused where no answer of the session has it", async () => {
     expect(await found("hunter2-s3cret-token", "a0")).toBeUndefined()
     expect(await found("  \n ", "a0")).toBeUndefined()

@@ -103,7 +103,8 @@ export const MESSAGES = {
   replayFailed: "This answer can no longer be read again.",
   answerChanged: "This answer has changed or is gone. Choose again from its menu.",
   nothingToRead: "There is nothing in it to read aloud.",
-  notCopied: "What you copied is not in an answer of this session. Select text in an answer, copy it, and try again.",
+  notCopied:
+    "The clipboard has no text from an answer of this session. Selecting or quoting text does not copy it: copy it first, then try again.",
   commandSend: "Voice call: send what I said now",
   commandDiscard: "Voice call: discard what I said",
   panelTitle: "Voice transcript",

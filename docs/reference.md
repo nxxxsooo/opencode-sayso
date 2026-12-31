@@ -218,7 +218,8 @@ The transcript is a panel you open from that menu or with `/voice-panel`; it nev
     next message, or the play button of an answer, ends the hold.
   - A reading you spoke over or stopped can be gone on with the same way, until another is paused or stopped.
   - The terminal has `/voice-pause`, `/voice-previous` and `/voice-next` for a call's reading.
-- **Read what you copied** (desktop app). The app tells a plugin nothing of the selected text, so copy it first. Then
+- **Read what you copied** (desktop app). The app tells a plugin nothing of the selected text, so copy it first:
+  selecting it, or the app's **Quote** button, does not. Then
   choose **Read from the copied text on** or **Read only the copied text** in a message's menu, or press
   <kbd>⌘</kbd><kbd>⌥</kbd><kbd>S</kbd> (with <kbd>⇧</kbd> for that text alone). Whole sentences and table rows are
   read. The copied text is found in the clicked message first, else in the latest answer that has it. The clipboard is
